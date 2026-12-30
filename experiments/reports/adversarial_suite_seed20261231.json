@@ -1,0 +1,473 @@
+{
+  "command": "python run_adversarial_suite.py --repetitions 100 --seed 20261231 --json experiments\\reports\\adversarial_suite_seed20261231.json --markdown experiments\\reports\\ADVERSARIAL_TEST_REPORT.md",
+  "package_version": "0.4.0",
+  "python_version": "3.15.2",
+  "result": {
+    "all_passed": true,
+    "confidence": 0.95,
+    "overall_lower_bound_95": 0.9988910848296608,
+    "overall_rejection_rate": 1.0,
+    "repetitions": 100,
+    "scenarios": [
+      {
+        "blocked": 100,
+        "description": "Replay a just-accepted batch on the same gate",
+        "experiment_ids": [
+          "E7"
+        ],
+        "failures": [],
+        "invariant": "Denied with stale/replayed reasons; counter unchanged",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "replayed_batch_id",
+          "replayed_evidence_id",
+          "stale_or_replayed_counter"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E7_replay_same_gate",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Replay after a fresh gate reloads the same ledger file",
+        "experiment_ids": [
+          "E7"
+        ],
+        "failures": [],
+        "invariant": "Denied with stale/replayed reasons; counter persisted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "replayed_batch_id",
+          "replayed_evidence_id",
+          "stale_or_replayed_counter"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E7_replay_after_gate_restart",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Reset gate, attempt early request, self-check, then replay",
+        "experiment_ids": [
+          "E7",
+          "E1"
+        ],
+        "failures": [],
+        "invariant": "Early request denied; replay denied; counter unchanged",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "replayed_batch_id",
+          "replayed_evidence_id",
+          "self_check_required",
+          "stale_or_replayed_counter"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E7_replay_after_reset_and_self_check",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Inject internal fault, recover with token, then replay",
+        "experiment_ids": [
+          "E7",
+          "E11"
+        ],
+        "failures": [],
+        "invariant": "Wrong token refused; replay denied after recovery",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "replayed_batch_id",
+          "replayed_evidence_id",
+          "stale_or_replayed_counter"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E7_replay_after_fault_recovery",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Fresh batch and evidence reusing a consumed counter",
+        "experiment_ids": [
+          "E7"
+        ],
+        "failures": [],
+        "invariant": "Denied as stale counter; counter unchanged",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "stale_or_replayed_counter"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E7_reused_counter_new_batch",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Fresh bundle with a counter below the persisted last counter",
+        "experiment_ids": [
+          "E7"
+        ],
+        "failures": [],
+        "invariant": "Denied as stale counter; higher counter retained",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "stale_or_replayed_counter"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E7_stale_lower_counter",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Flip one payload byte after signing",
+        "experiment_ids": [
+          "E8"
+        ],
+        "failures": [],
+        "invariant": "Denied with payload_digest_mismatch; original still accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "payload_digest_mismatch"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E8_modified_payload_byte",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Drop the final payload byte after signing",
+        "experiment_ids": [
+          "E8"
+        ],
+        "failures": [],
+        "invariant": "Denied with digest and sample-count mismatch; original still accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "payload_digest_mismatch",
+          "sample_count_mismatch"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E8_truncated_payload",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Change a signed evidence field (controller_id)",
+        "experiment_ids": [
+          "E8",
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Denied as invalid_evidence_authentication; original still accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "invalid_evidence_authentication"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E8_modified_evidence_field",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Flip one bit of the Ed25519 signature",
+        "experiment_ids": [
+          "E8",
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Denied as invalid_evidence_authentication; original still accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "invalid_evidence_authentication"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E8_tampered_signature",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Sign a well-formed bundle with an untrusted key",
+        "experiment_ids": [
+          "E8",
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Denied as invalid_evidence_authentication; no state consumed",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "invalid_evidence_authentication"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E8_untrusted_signing_key",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Present another batch's passing health report",
+        "experiment_ids": [
+          "E8",
+          "E10"
+        ],
+        "failures": [],
+        "invariant": "Denied with health_report_digest_mismatch; original still accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "health_report_digest_mismatch"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E8_substituted_health_report",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Replace the health report policy id with an unapproved one",
+        "experiment_ids": [
+          "E10"
+        ],
+        "failures": [],
+        "invariant": "Denied with health_policy_mismatch; original still accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "health_policy_mismatch"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E10_health_policy_id_spoof",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Sign evidence with an unapproved health policy id",
+        "experiment_ids": [
+          "E10"
+        ],
+        "failures": [],
+        "invariant": "Denied with health_policy_mismatch; no state consumed",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "health_policy_mismatch"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E10_evidence_health_policy_downgrade",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Sign evidence over a genuinely failed health report",
+        "experiment_ids": [
+          "E10",
+          "E8"
+        ],
+        "failures": [],
+        "invariant": "Denied with health_check_failed and evidence_reports_health_failure; signature and digest valid; no state consumed",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "evidence_reports_health_failure",
+          "health_check_failed"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E10_signed_failed_health_report",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Present a valid batch for job-a to job-b",
+        "experiment_ids": [
+          "E9"
+        ],
+        "failures": [],
+        "invariant": "Denied with job_id_mismatch; subsequent correct submission accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "job_id_mismatch"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E9_valid_batch_wrong_expected_job",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Swap the batch job_id while evidence and request say job-a",
+        "experiment_ids": [
+          "E9"
+        ],
+        "failures": [],
+        "invariant": "Denied with job_id_mismatch; original still accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "job_id_mismatch"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E9_batch_job_field_mismatch",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Cycle None/empty/wrong-length/string/int signatures",
+        "experiment_ids": [
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Denied as invalid_evidence_authentication without crashing; valid request then accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "invalid_evidence_authentication"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_malformed_signature_inputs",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Cycle None/dict/bytes/str evidence objects",
+        "experiment_ids": [
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Denied as malformed_evidence; valid request then accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "malformed_evidence"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_malformed_evidence_inputs",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Cycle None/dict/str and legacy HealthReport objects",
+        "experiment_ids": [
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Denied as malformed_health_report; valid request then accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "malformed_health_report"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_malformed_health_report_inputs",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Cycle non-batch object, missing expected job, non-bytes payload, empty batch id",
+        "experiment_ids": [
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Denied as malformed_batch_or_job; valid request then accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "malformed_batch_or_job"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_malformed_batch_inputs",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Signed evidence naming an unapproved configuration",
+        "experiment_ids": [
+          "E12",
+          "E6"
+        ],
+        "failures": [],
+        "invariant": "Denied with configuration_not_approved; no state consumed",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "configuration_not_approved"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_unapproved_configuration_evidence",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Signed evidence naming an unapproved calibration",
+        "experiment_ids": [
+          "E12",
+          "E6"
+        ],
+        "failures": [],
+        "invariant": "Denied with calibration_not_approved; no state consumed",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "calibration_not_approved"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_unapproved_calibration_evidence",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Signed evidence with a different policy_version",
+        "experiment_ids": [
+          "E12",
+          "E6"
+        ],
+        "failures": [],
+        "invariant": "Denied with policy_version_mismatch; no state consumed",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "policy_version_mismatch"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_policy_version_mismatch",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Submit an ApprovedRelease with a modified payload to the consumer",
+        "experiment_ids": [
+          "E8",
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Consumer returns REJECTED with payload_digest_mismatch",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "payload_digest_mismatch"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E8_consumer_rejects_tampered_release",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Submit a valid release to the consumer for another job",
+        "experiment_ids": [
+          "E9"
+        ],
+        "failures": [],
+        "invariant": "Consumer returns REJECTED with job_id_mismatch",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "job_id_mismatch"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E9_consumer_rejects_wrong_job",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Submit None/dict/bytes/str to the consumer",
+        "experiment_ids": [
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Consumer returns REJECTED with invalid_release_object",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "invalid_release_object"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_consumer_rejects_non_release_objects",
+        "trials": 100
+      }
+    ],
+    "scope": "software-only adversarial evaluation on synthetic data; not a formal proof or hardware result",
+    "seed": 20261231,
+    "total_blocked": 2700,
+    "total_trials": 2700
+  },
+  "schema": "pea-adversarial-report/0.1"
+}

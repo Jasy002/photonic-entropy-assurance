@@ -29,6 +29,8 @@ jobs:
         run: python run_demo.py
       - name: Run protocol v0.3 demo
         run: python run_protocol_demo.py
+      - name: Run adversarial suite smoke check (software only, synthetic data)
+        run: python run_adversarial_suite.py --repetitions 10 --seed 20261231
 
   qiskit-consumer:
     runs-on: ubuntu-latest

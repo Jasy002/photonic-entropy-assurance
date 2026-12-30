@@ -14,13 +14,13 @@ adversaries and residual risk.
 | Health policy id | `pea-health-envelope-v0.3` (report digest domain `pea-health-report-v0.3\x00`) |
 | Telemetry schema version | `pea-telemetry/0.1` (map digest is SHA-256 over canonical CBOR, no domain prefix) |
 | Envelope policy id (demonstration) | `pea-envelope-synthetic-v0.3` |
-| Package version | `0.3.0` (extra `[qiskit]` optional; `[dev]` for docs/tests) |
+| Package version | `0.4.0` (extra `[qiskit]` optional; `[dev]` for docs/tests) |
 | Encoding | deterministic CBOR, RFC 8949 §4.2 (`cbor2.dumps(..., canonical=True)`) |
 | Signature | Ed25519 (via `cryptography`, OpenSSL backend); 64 bytes |
 | Hash | SHA-256 |
 | Freshness | single-writer JSON ledger with SHA-256 integrity checksum, atomic replace (unchanged from v0.2) |
 | Source data | `SyntheticSource` **only** — no photonic source, no entropy estimation |
-| Tests | 108 unit tests (`python -m unittest discover -s tests`); 3 Qiskit tests skipped unless `[qiskit]` installed |
+| Tests | 122 unit tests (`python -m unittest discover -s tests`); 3 Qiskit tests skipped unless `[qiskit]` installed |
 
 The earlier 7-field HMAC MVP (`src/pea/provenance.py`, `src/pea/controller.py`, 16 tests in `tests/test_pipeline.py`)
 is retained only as the historical MVP baseline. HMAC is a shared-secret MAC, not a signature, and is not used by
@@ -44,6 +44,11 @@ protocol v0.3.
    `tests/vectors/evidence_v0_3_vector.json`.
 6. Package version bumped to `0.3.0`. The gate, ledger, audit and consumer behaviour are otherwise as in v0.2
    (see §5–§6 and the v0.2 document for the unchanged low-level rules).
+7. **Post-v0.3 software increment (package `0.4.0`, wire format unchanged):** adds the repeatable adversarial
+   evaluation harness (`src/pea/adversarial.py`, `run_adversarial_suite.py`), its consolidated report
+   (`experiments/reports/ADVERSARIAL_TEST_REPORT.md`) and explicit software restart/crash-boundary tests
+   (`tests/test_restart_semantics.py`). Schema, domain strings, vector and gate/consumer rules are unchanged
+   from v0.3; the protocol remains **v0.3**.
 
 ---
 
@@ -298,6 +303,51 @@ summary:
 - `ApprovedRelease` is an immutable Python value object (`payload`, `evidence`, `signature`, `gate_id`); this is
   an API contract, not a memory-protection or DMA boundary.
 
+### 5.1 Restart, reset and simulated crash semantics
+
+The gate lock (`threading.RLock`) serialises `authorize`, `self_check`, `reset` and `recover` within one process:
+`reset()` cannot interleave with an in-flight `authorize()`. A crash during a transaction is modelled and tested
+as the process dying at a boundary (the `SystemExit` / `KeyboardInterrupt` path is not caught by the gate) followed
+by a fresh `ReleaseGate` and `FreshnessLedger` over the same files (`tests/test_restart_semantics.py`).
+
+| Boundary / event | Persistent state | After restart or recovery | Client-visible effect |
+|---|---|---|---|
+| Crash before the atomic ledger `os.replace` (during temp write/fsync or before rename) | Old ledger intact; a partial or complete `.tmp` file may remain | Temp files are ignored by `reload`; the old counter/consumed sets apply; stale temp files are harmless | No release; the same request is not consumed and may be retried |
+| Crash after `os.replace` but before the in-memory ledger update or before returning the release | New ledger is already committed on disk | Counter, batch ID and evidence ID are consumed; replay is denied (`stale_or_replayed_counter`, `replayed_batch_id`, `replayed_evidence_id`); a fresh higher counter is accepted | No release returned; the batch is burned (fail-safe at-most-once; never a double release) |
+| Crash after ledger commit during the `"released"` audit append | Ledger committed; the audit record may be missing or the last JSONL line partial | Gate reloads the ledger and starts normally; freshness is enforced from the ledger; the audit gap is not repaired | No release returned to the caller; batch burned |
+| Handled `OSError` while writing the ledger | Temp file removed; old ledger intact; gate latches `FAULT` | `recover(token)` reloads the valid old ledger; uncommitted request may then be retried | Denied `ledger_commit_failed`; no release |
+| Corrupt, truncated, schema-invalid or checksum-failing ledger at boot | Ledger unreadable; `self_check()` fails and latches `FAULT` | `recover(token)` fails until the ledger is repaired; then token + valid reload restore service | All requests denied `gate_faulted` until recovery |
+| Clean restart (no crash) | Ledger as committed | `self_check()` reloads consumed state; replay denied | Normal service |
+| `reset()` in a non-`FAULT` state | Ledger unchanged | State becomes `BOOT`; `authorize` is denied `self_check_required` until `self_check()` succeeds | No release before self-check |
+| `reset()` in `FAULT` | Unchanged | `FAULT` is sticky; only `recover(token)` with a valid ledger leaves it | Denied `gate_faulted` |
+| Invalid signature, evidence, health, job, policy or freshness | No ledger commit | Policy denial returns to `WAIT_REQUEST`; the untouched valid bundle remains acceptable | Denied with reason codes; no freshness state consumed |
+
+**Durability limit.** The ledger fsyncs the temporary file before `os.replace`, but this implementation does not
+fsync the parent directory and makes no claim about storage-device or filesystem cache behaviour under sudden
+power loss (as opposed to a process crash). The table defines the tested software restart model; guaranteed
+power-loss durability and rollback resistance require protected non-volatile storage and are Variant B/C work.
+The audit log is not fsync'd per append and is not authoritative for freshness.
+
+### 5.2 Adversarial evaluation harness and report
+
+`src/pea/adversarial.py` (`run_suite`) and `run_adversarial_suite.py` consolidate the negative-path scenarios into a
+repeatable, seeded software evaluation. The 27 scenarios cover E7 replay (same gate, fresh gate/restart, reset +
+self-check, fault recovery, reused counter, stale lower counter), E8 modification/substitution/signature/key
+attacks, E9 cross-job reuse, E10 health-policy spoof/downgrade and signed failed health report, E12 malformed
+inputs/unapproved configuration/calibration/policy version, and consumer-boundary rejections. Every trial uses a
+fresh synthetic batch, fresh temporary ledger and gate, and test-only keys; a trial counts as blocked only when
+the attack is denied without an exception **and** the scenario invariant holds (for example, no freshness state
+consumed on denial and the untouched valid bundle still accepted). The report gives per-scenario counts, observed
+reason codes and exact one-sided 95% Clopper–Pearson lower bounds.
+
+The packaged run at package `0.4.0` (`python run_adversarial_suite.py --repetitions 100 --seed 20261231`) executed
+2,700 trials (27 scenarios x 100 repetitions), all 2,700 blocked, overall lower bound 0.9989; full output is in
+`experiments/reports/ADVERSARIAL_TEST_REPORT.md` and `experiments/reports/adversarial_suite_seed20261231.json`.
+These are finite software trials on deterministic synthetic bytes with a test key and local ledger. They are not a
+formal proof, not a hardware or physical result, and do not cover a malicious host, ledger rollback, direct
+re-submission of a captured `ApprovedRelease` to the stateless consumer, key rotation/revocation or audit
+tamper-evidence.
+
 ## 6. Consumers and audit
 
 - `VerifiedWorkflowConsumer`/`MockVerifiedConsumer` re-verify an `ApprovedRelease` exactly as in v0.2 (payload
@@ -317,9 +367,9 @@ summary:
 | I2 | release → valid evidence signature | Ed25519 verify fail-closed; untrusted key rejected; malformed signature never raises | **Tested in software**; assumption: `cryptography`/OpenSSL Ed25519 correctness and key secrecy; formal contract pending |
 | I3 | release → digest matches | payload SHA-256 and length compared in constant time; consumer re-checks | **Tested in software**; hardware buffer ownership not addressed |
 | I4 | release → job binding | evidence job equals batch job and expected job | **Tested in software**; RTL formal pending |
-| I5 | consumed counter/evidence is never accepted again | strict counter + consumed batch/evidence IDs in a persisted JSON ledger; survives gate restart | **Tested in software for one host/process and restarts**; not rollback-resistant against a host that can rewrite ledger + checksum; not multi-process safe |
-| I6 | after reset, no release before self-test and state recovery | `reset()` → `BOOT`; `authorize` before `self_check` denied; corrupt ledger at boot → `FAULT`; recovery requires token; repaired state required | **Tested in software**; power-loss/RTL semantics pending |
-| I7 | fault state blocks output until authorised recovery | sticky `FAULT` on commit failure, internal error, audit failure; `recover` only from `FAULT` with token and valid ledger | **Tested in software** (fault injection via mocks); RTL formal pending |
+| I5 | consumed counter/evidence is never accepted again | strict counter + consumed batch/evidence IDs in a persisted JSON ledger; survives gate restart and simulated crash boundaries | **Tested in software for one host/process, restarts and simulated process crashes** before/after atomic ledger replace (`tests/test_restart_semantics.py`): a crash before replace leaves the request unconsumed; a crash after replace burns the batch and replay is denied; no double release in the tested model. **Residual:** not rollback-resistant against a host that rewrites ledger + unkeyed checksum; no directory fsync, so sudden power-loss durability is not guaranteed; not multi-process safe |
+| I6 | after reset, no release before self-test and state recovery | `reset()` → `BOOT`; `authorize` before `self_check` denied; corrupt/checksum-failing ledger at boot → `FAULT`; recovery requires token and a valid reload; reset preserves the ledger | **Tested in software** including restart/reset and checksum-failure tests; true power-loss reset timing and RTL semantics pending |
+| I7 | fault state blocks output until authorised recovery | sticky `FAULT` on commit failure, internal error, audit failure or boot validation failure; `recover` only from `FAULT` with token and valid ledger | **Tested in software** (write `OSError`, commit failure, corrupt ledger, internal error, audit failure via mocks/tests); RTL formal pending |
 | I8 | released bytes = bytes covered by verified digest | payload copied to immutable `bytes`; digest verified in gate and re-verified by consumer | **Partial only**; no TOCTOU-safe buffer ownership or DMA protection — requires Variant B/C hardware (WP6) |
 
 Nothing in this table is a formal proof. Machine-checked properties on RTL (SymbiYosys/SMT) remain WP6 and must
@@ -331,19 +381,24 @@ Run from the repository root (Python 3.11+):
 
 ```bash
 python -m pip install -e ".[dev]"        # cryptography, cbor2, python-docx, pytest
-python -m unittest discover -s tests -v  # 108 tests; 3 Qiskit tests skipped unless installed
+python -m unittest discover -s tests -v  # 122 tests; 3 Qiskit tests skipped unless installed
 python -m pip install -e ".[qiskit]"     # optional: enables QiskitWorkflowConsumer tests
 python run_demo.py                       # legacy MVP demo (HMAC, in-memory state)
 python run_protocol_demo.py              # protocol v0.3 demo (Ed25519, health envelope, persistent ledger, fault/recovery)
+python run_adversarial_suite.py          # 27 scenarios x 100 trials (synthetic, software only); ~25 s
 ```
 
 Test files: `tests/test_pipeline.py` (legacy MVP, 16), `tests/test_protocol.py` (keys, canonical CBOR,
 tamper/signature/parsing, frozen v0.3 vector), `tests/test_gate.py` (lifecycle, binding, health, freshness, faults,
 recovery, audit), `tests/test_consumer.py` (mock + optional Qiskit), `tests/test_health_policy.py` (telemetry,
 envelope, RCT/APT demonstration checks, health report digest, synthetic fault generator, every E0/E2–E6 variant),
-`tests/test_stats.py` (exact binomial tails and Clopper–Pearson intervals with reference values). Test names are
-the evidence for the status column in §7 and for T1–T4, T5–T7, T10, T12 in the threat model; see also the
-coverage column in `experiments/protocols/EXPERIMENT_MATRIX.md`.
+`tests/test_stats.py` (exact binomial tails and Clopper–Pearson intervals with reference values),
+`tests/test_restart_semantics.py` (simulated process crashes before/after atomic ledger replace, ledger write
+failure, checksum failure at boot, reset/self-check and replay), and `tests/test_adversarial.py` (harness coverage,
+reason codes, determinism, accounting of failing/raising trials and argument validation). Test names plus the
+generated report `experiments/reports/ADVERSARIAL_TEST_REPORT.md` are the evidence for the status column in §7 and
+for T1–T4, T5–T7, T10, T11, T12 in the threat model; see also the coverage column in
+`experiments/protocols/EXPERIMENT_MATRIX.md`.
 
 ## 9. Declared limitations (residual risk)
 
@@ -354,18 +409,27 @@ coverage column in `experiments/protocols/EXPERIMENT_MATRIX.md`.
 2. **Host is trusted in this software variant.** Signing key, telemetry and health assessment are in the host
    process; a malicious host can sign arbitrary evidence or fabricate telemetry. Host-adversary claims require
    Variant B/C.
-3. **Ledger rollback and concurrency.** Plain SHA-256 checksum, single-writer, no anti-rollback storage. A host
-   with file-write access can roll back state. Do not present I5 as a hardware-backed guarantee.
+3. **Ledger rollback, concurrency and power loss.** Plain SHA-256 checksum, single-writer, no anti-rollback
+   storage. A host with file-write access can roll back state. Process-crash/restart boundaries are tested, but the
+   parent directory is not fsync'd and sudden power-loss durability is not guaranteed. Do not present I5 as a
+   hardware-backed guarantee.
 4. **TOCTOU / I8** is not enforced at a hardware data boundary; only a Python immutable-bytes contract exists.
 5. **Clock trust** is not established; `timestamp` is optional/supplementary and defaults to `None`.
 6. **Key management** (rotation, revocation beyond `key_id`, secure storage, post-quantum migration) is not
    implemented.
-7. **Audit log** is append-only by convention, not tamper-evident or fsync'd on every append.
+7. **Audit log** is append-only by convention, not tamper-evident, not fsync'd on every append and not consulted
+   for freshness; a crash after ledger commit can leave the `"released"` audit record missing or partial while the
+   batch stays consumed.
 8. **Qiskit consumer** demonstrates workflow integration on the `StatevectorSampler` simulator only; counts are
    seeded from the (synthetic) payload digest and are not random or quantum.
 9. **Fault generator coverage** is limited to the E0/E2–E6 synthetic/simulated cases in §2.6; sample reordering,
    timing jitter and physical drift are not covered; no physical experiment has been run.
-10. **Formal verification** (I1–I8) and FPGA/SoC implementation are not started; plan gates G3–G4 still apply.
+10. **Adversarial harness scope.** The 2,700-trial report covers the 27 listed software scenarios on synthetic
+    data with a test key and local ledger. It does not cover runtime key removal/rotation, audit tampering,
+    ledger rollback, malicious-host bypass, direct consumer replay of a captured release, hardware/RTL faults or
+    power-loss timing. Its counts are finite test evidence, not a proof.
+11. **Formal verification** (I1–I8) and FPGA/SoC implementation are not started; Gate G3 software evidence is
+    assembled for review, and G4–G6 remain open.
 
 ## 10. Next steps (plan WP3–WP6)
 
@@ -373,14 +437,19 @@ coverage column in `experiments/protocols/EXPERIMENT_MATRIX.md`.
    RCT/APT parameters with limits and cutoffs derived from laboratory development sessions and a defensible
    entropy assessment; freeze the analysis plan before held-out data. Bump `policy_id` / `health_policy_id` with
    any change.
-2. **Adversarial test report and restart semantics (WP4/WP5, Gate G3).** Consolidate the negative-path tests
-   into a documented adversarial report; define reset/power-loss semantics at each state transition and test
-   them; add key rotation/revocation and audit tamper-evidence as separate increments.
+2. **Key lifecycle and audit tamper-evidence (WP4/WP5).** Add tested key rotation/revocation (including
+   runtime key removal/unavailability), an integrity mechanism for the audit log (for example hash chaining or
+   signed checkpoints), and define how the ledger and audit behave across rotation; keep software-only limits
+   explicit. These are the remaining software items before Gate G3 review can be considered complete for the
+   software variant.
 3. **Variant B/C boundary (WP6).** Protected key + hardware/SoC gate that owns the payload buffer, enforces
-   commit-then-release semantics and provides rollback-resistant counter storage. Only then revisit I5–I8 as
-   hardware claims.
+   commit-then-release semantics and provides rollback-resistant, power-loss-durable counter storage. Only then
+   revisit I5–I8 as hardware claims.
 4. **RTL and formal checks (WP6).** Implement the release-gate FSM in RTL, run SymbiYosys/SMT checks for
    I1–I4, I6, I7, and report proved vs assumed vs tested separately.
 5. **Lab-run mode.** Signed manifests per session, key from a file/environment secret or secure element (never
    committed), rotation/revocation procedure, audit export for the pre-registered evaluation; freeze this
    specification with the pre-registration record before any held-out data collection.
+
+Completed in the package `0.4.0` increment: adversarial evaluation harness + report (27 scenarios x 100 trials)
+and explicit restart/crash-boundary semantics and tests (`tests/test_restart_semantics.py`).
