@@ -143,7 +143,7 @@ class QiskitWorkflowConsumer(VerifiedWorkflowConsumer):
         evidence = release.evidence
         payload = bytes(release.payload)
         seed = int.from_bytes(
-            hashlib.sha256(b"pea-qiskit-seed-v0.2\x00" + evidence.payload_digest).digest()[:8], "big"
+            hashlib.sha256(b"pea-qiskit-seed-v0.3\x00" + evidence.payload_digest).digest()[:8], "big"
         )
         circuit = QuantumCircuit(self._num_qubits, self._num_qubits)
         pool = payload if payload else b"\x00"

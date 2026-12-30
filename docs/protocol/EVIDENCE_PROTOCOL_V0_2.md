@@ -1,5 +1,12 @@
 # Evidence Protocol v0.2 — Implementation Specification (software prototype)
 
+> **Historical record.** This v0.2 specification was superseded on 31 December 2026 by
+> [`EVIDENCE_PROTOCOL_V0_3.md`](EVIDENCE_PROTOCOL_V0_3.md), which adds the v0.3 health policy (telemetry envelope and
+> demonstration RCT/APT checks), bumps the evidence/key/signing domains to v0.3 and replaces the frozen test vector.
+> The v0.2 code, vector and field semantics described below no longer exist in the working tree; keep this file
+> only as the record of the first software increment. The ledger, gate, audit and consumer rules are carried over
+> unchanged unless stated in the v0.3 document.
+
 Status: **software prototype implemented** (31 December 2026) for WP4/WP5 of `docs/plan/BEST_RESEARCH_PLAN.md`.
 Scope: synthetic test bytes only, research-grade, **not** a production security boundary and **not** a hardware
 root of trust. Formal properties I1–I8 remain **unproved**; this document reports what is tested in software and what

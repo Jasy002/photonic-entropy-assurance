@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import random
 import sys
 import tempfile
 import unittest
@@ -13,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pea.audit import AuditLogger
 from pea.gate import GateState, ReleaseGate
-from pea.health import HealthReport, assess_batch
+from pea.faults import normal_telemetry
+from pea.health_policy import assess_health
 from pea.keys import Signer
 from pea.ledger import FreshnessLedger, LedgerError
 from pea.protocol import (
@@ -26,7 +28,7 @@ from pea.source import SyntheticBatch, SyntheticSource
 
 POLICY = "demo-v1"
 RECOVERY_TOKEN = b"unit-test-recovery-token"
-FIRMWARE_DIGEST = hashlib.sha256(b"unit-test-firmware-v0.2").digest()
+FIRMWARE_DIGEST = hashlib.sha256(b"unit-test-firmware-v0.3").digest()
 
 
 class GateTests(unittest.TestCase):
@@ -76,7 +78,10 @@ class GateTests(unittest.TestCase):
     ):
         if batch is None:
             batch = self.source.acquire(job_id, 2048)
-        health = assess_batch(batch.payload)
+        telemetry = normal_telemetry(
+            batch, rng=random.Random(f"pea-gate-test:{job_id}:{counter}"), session_id="syn-session-gate"
+        )
+        health = assess_health(batch.payload, telemetry, expected_batch_id=batch.batch_id)
         signer = signer or self.signer
         record = build_evidence_record(
             batch,
@@ -204,7 +209,12 @@ class GateTests(unittest.TestCase):
     def test_health_report_substitution_is_detected(self):
         batch, health, record, signature = self._bundle(1)
         other_batch = self.source.acquire("job-A", 2048)
-        substituted_report = assess_batch(other_batch.payload)
+        other_telemetry = normal_telemetry(
+            other_batch, rng=random.Random("pea-gate-substitute"), session_id="syn-session-gate"
+        )
+        substituted_report = assess_health(
+            other_batch.payload, other_telemetry, expected_batch_id=other_batch.batch_id
+        )
         self.assertTrue(substituted_report.passed)
         denied = self.gate.authorize(batch, substituted_report, record, signature, "job-A")
         self.assertFalse(denied.accepted)

@@ -1,11 +1,14 @@
-"""End-to-end software demo for evidence protocol v0.2 (Ed25519 + persistent ledger).
+"""End-to-end software demo for evidence protocol v0.3 / health policy v0.3.
 
-Run from the repository root (after ``pip install -e .``):
+Run from the repository root (after ``pip install -e ".[dev]"``):
     python run_protocol_demo.py
+
+Synthetic test bytes only; no photonic source, no entropy certification.
 """
 from __future__ import annotations
 
 import hashlib
+import random
 import sys
 import tempfile
 from dataclasses import replace
@@ -15,16 +18,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from pea.audit import AuditLogger
 from pea.consumer import MockVerifiedConsumer, QiskitWorkflowConsumer
+from pea.faults import generate_case, normal_telemetry
 from pea.gate import ReleaseGate
-from pea.health import assess_batch
+from pea.health_policy import assess_health
 from pea.keys import Signer, Verifier
 from pea.ledger import FreshnessLedger
 from pea.protocol import EvidenceContext, build_evidence_record, sign_record
-from pea.source import SyntheticSource
+from pea.source import SyntheticBatch, SyntheticSource
 
 POLICY = "demo-v1"
 RECOVERY_TOKEN = b"demo-recovery-token-not-for-production"
-FIRMWARE_DIGEST = hashlib.sha256(b"synthetic-demo-firmware-v0.2").digest()
+FIRMWARE_DIGEST = hashlib.sha256(b"synthetic-demo-firmware-v0.3").digest()
 
 
 def _context() -> EvidenceContext:
@@ -56,9 +60,23 @@ def _show(label: str, decision) -> None:
     print(f"{label}: accepted={decision.accepted} reasons={list(decision.reasons)} state={decision.state.value}")
 
 
+def _normal_telemetry(batch, tag: str):
+    return normal_telemetry(batch, rng=random.Random(f"pea-demo:{tag}"), session_id=f"syn-session-demo-{tag}")
+
+
+def _assess(batch, telemetry, context: EvidenceContext):
+    return assess_health(
+        batch.payload,
+        telemetry,
+        expected_batch_id=batch.batch_id,
+        expected_configuration_id=context.configuration_id,
+        expected_calibration_id=context.calibration_id,
+    )
+
+
 def main() -> None:
-    print("=== Photonic Entropy Assurance: evidence protocol v0.2 (software demo) ===")
-    print("NOTICE: synthetic test bytes only; no photonic source, no entropy certification.")
+    print("=== Photonic Entropy Assurance: evidence protocol v0.3 (software demo) ===")
+    print("NOTICE: synthetic test bytes and synthetic telemetry only; no photonic source, no entropy certification.")
     with tempfile.TemporaryDirectory(prefix="pea-protocol-demo-") as tmp:
         ledger_path = Path(tmp) / "ledger.json"
         audit_path = Path(tmp) / "audit.jsonl"
@@ -79,13 +97,15 @@ def main() -> None:
 
         source = SyntheticSource(seed=20261231)
 
-        # [1] Valid batch -> release -> independent consumer verification.
+        # [1] Valid batch + in-range synthetic telemetry -> health pass -> release -> consumer re-verifies.
         b1 = source.acquire("qjob-001", 2048)
-        h1 = assess_batch(b1.payload)
+        t1 = _normal_telemetry(b1, "batch-1")
+        h1 = _assess(b1, t1, context)
         e1 = build_evidence_record(b1, h1, counter=1, context=context, key_id=signer.key_id)
         s1 = sign_record(e1, signer)
         d1 = gate.authorize(b1, h1, e1, s1, "qjob-001")
         _show("\n[1] Valid batch", d1)
+        print(f"[1] Health: passed={h1.passed} rct_max_run={h1.rct_max_run}/{h1.rct_cutoff} apt_max_count={h1.apt_max_count}/{h1.apt_cutoff}")
         if d1.accepted:
             result = consumer.submit(d1.release, expected_job_id="qjob-001")
             if result.get("status") == "SIMULATED":
@@ -99,7 +119,8 @@ def main() -> None:
         # [2] Payload modified after signing (fresh, unconsumed batch) -> digest mismatch only.
         # Using a fresh batch isolates tamper detection from replay detection.
         b_tamper = source.acquire("qjob-001", 2048)
-        h_tamper = assess_batch(b_tamper.payload)
+        t_tamper = _normal_telemetry(b_tamper, "tamper")
+        h_tamper = _assess(b_tamper, t_tamper, context)
         e_tamper = build_evidence_record(b_tamper, h_tamper, counter=2, context=context, key_id=signer.key_id)
         s_tamper = sign_record(e_tamper, signer)
         tampered = replace(b_tamper, payload=b_tamper.payload[:-1] + bytes([b_tamper.payload[-1] ^ 1]))
@@ -115,7 +136,8 @@ def main() -> None:
 
         # [5] Fresh batch submitted to the wrong job.
         b2 = source.acquire("qjob-002", 2048)
-        h2 = assess_batch(b2.payload)
+        t2 = _normal_telemetry(b2, "batch-2")
+        h2 = _assess(b2, t2, context)
         e2 = build_evidence_record(b2, h2, counter=2, context=context, key_id=signer.key_id)
         s2 = sign_record(e2, signer)
         _show("\n[5] Wrong job", gate2.authorize(b2, h2, e2, s2, "qjob-999"))
@@ -138,6 +160,41 @@ def main() -> None:
         if d7.accepted:
             result = consumer.submit(d7.release, expected_job_id="qjob-002")
             print(f"[7] Consumer status={result.get('status')} job_id={result.get('job_id')}")
+
+        # [8] Health-policy fault (E4 stuck run, SYNTHETIC): signed evidence cannot rescue a failed health report.
+        # The fault generator numbers its own batches from 1, so re-label the batch to keep it distinct
+        # from the demo batches that the freshness ledger has already seen.
+        case = generate_case(20261231, 0, "E4", "stuck_run")
+        fault_batch = SyntheticBatch(
+            batch_id="syn-batch-fault-000001", job_id=case.batch.job_id, payload=case.batch.payload
+        )
+        fault_tel = replace(case.telemetry, batch_id=fault_batch.batch_id)
+        h_fault = assess_health(fault_batch.payload, fault_tel, expected_batch_id=fault_batch.batch_id)
+        print(
+            f"\n[8] Health fault {case.fault_id}/{case.variant} label={case.execution_label}: "
+            f"passed={h_fault.passed} reasons={list(h_fault.reasons)}"
+        )
+        e_fault = build_evidence_record(fault_batch, h_fault, counter=3, context=context, key_id=signer.key_id)
+        s_fault = sign_record(e_fault, signer)
+        _show("[8] Faulted batch at gate", gate3.authorize(fault_batch, h_fault, e_fault, s_fault, fault_batch.job_id))
+        print(f"[8] last_counter unchanged after denial: {gate3.last_counter}")
+
+        # [9] Telemetry-envelope fault (E2 simulated optical attenuation): synthetic payload looks fine,
+        # but the simulated telemetry reading is outside the demonstration envelope.
+        case_e2 = generate_case(20261231, 0, "E2", "attenuation")
+        fault2_batch = SyntheticBatch(
+            batch_id="syn-batch-fault-000002", job_id=case_e2.batch.job_id, payload=case_e2.batch.payload
+        )
+        fault2_tel = replace(case_e2.telemetry, batch_id=fault2_batch.batch_id)
+        h_fault2 = assess_health(fault2_batch.payload, fault2_tel, expected_batch_id=fault2_batch.batch_id)
+        print(
+            f"\n[9] Telemetry fault {case_e2.fault_id}/{case_e2.variant} label={case_e2.execution_label}: "
+            f"passed={h_fault2.passed} reasons={list(h_fault2.reasons)}"
+        )
+        e_fault2 = build_evidence_record(fault2_batch, h_fault2, counter=4, context=context, key_id=signer.key_id)
+        s_fault2 = sign_record(e_fault2, signer)
+        _show("[9] Faulted batch at gate", gate3.authorize(fault2_batch, h_fault2, e_fault2, s_fault2, fault2_batch.job_id))
+        print(f"[9] last_counter unchanged after denial: {gate3.last_counter}")
 
         events = AuditLogger(audit_path).read_events()
         print(f"\n[audit] {len(events)} audit events recorded during demo (temporary JSONL deleted on exit)")

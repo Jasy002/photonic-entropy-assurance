@@ -5,6 +5,8 @@
 **Status:** Plan of record, adopted 31 December 2026. All targets below are hypotheses to be tested, not results.
 **Companion documents:** review and verification evidence in `docs/review/PROPOSAL_AND_PLAN_REVIEW.md`; threat table in `docs/threat_model/THREAT_MODEL.md`; experiment matrix in `experiments/protocols/EXPERIMENT_MATRIX.md`; analysis plan in `experiments/protocols/STATISTICAL_ANALYSIS_PLAN.md`.
 
+**Implementation status note (31 December 2026):** software-only increments exist for part of WP3-WP5 (health policy v0.3 with a demonstration envelope, RCT/APT-style checks and a synthetic fault generator; evidence protocol v0.3; gate, ledger, audit, consumers) - see `docs/protocol/EVIDENCE_PROTOCOL_V0_3.md`. Everything below remains the target plan. Not yet done or not yet substantiated: WP1 prior-art/ETSI clause-level reads and host-lab access; WP2 baseline sessions; calibration of envelope/RCT/APT thresholds on development sessions and the frozen pre-registration; adversarial test report and restart/power-loss semantics (G3); key lifecycle and audit tamper-evidence; WP6 RTL/formal proofs and hardware buffer ownership (G4); WP7 fault-matrix evaluation and held-out data; WP8 manuscript/figures. No physical data, hardware result or formal proof exists yet.
+
 ---
 
 ## 1. One-page summary

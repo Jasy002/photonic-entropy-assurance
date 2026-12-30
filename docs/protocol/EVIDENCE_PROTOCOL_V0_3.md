@@ -1,0 +1,386 @@
+# Evidence Protocol v0.3 and Health Policy v0.3 — Implementation Specification (software prototype)
+
+Status: **software prototype implemented** (31 December 2026) for WP3/WP4/WP5 of `docs/plan/BEST_RESEARCH_PLAN.md`.
+Supersedes `docs/protocol/EVIDENCE_PROTOCOL_V0_2.md` as the authoritative specification; v0.2 remains in the
+repository as the historical record of the first software increment.
+Scope: synthetic test bytes and synthetic/simulated telemetry only, research-grade, **not** a production security
+boundary and **not** a hardware root of trust. Formal properties I1–I8 remain **unproved**; this document reports
+what is tested in software and what is still assumed or deferred. See `docs/threat_model/THREAT_MODEL.md` for
+adversaries and residual risk.
+
+| Item | Value |
+|---|---|
+| Evidence schema version | `pea-evidence/0.3` |
+| Health policy id | `pea-health-envelope-v0.3` (report digest domain `pea-health-report-v0.3\x00`) |
+| Telemetry schema version | `pea-telemetry/0.1` (map digest is SHA-256 over canonical CBOR, no domain prefix) |
+| Envelope policy id (demonstration) | `pea-envelope-synthetic-v0.3` |
+| Package version | `0.3.0` (extra `[qiskit]` optional; `[dev]` for docs/tests) |
+| Encoding | deterministic CBOR, RFC 8949 §4.2 (`cbor2.dumps(..., canonical=True)`) |
+| Signature | Ed25519 (via `cryptography`, OpenSSL backend); 64 bytes |
+| Hash | SHA-256 |
+| Freshness | single-writer JSON ledger with SHA-256 integrity checksum, atomic replace (unchanged from v0.2) |
+| Source data | `SyntheticSource` **only** — no photonic source, no entropy estimation |
+| Tests | 108 unit tests (`python -m unittest discover -s tests`); 3 Qiskit tests skipped unless `[qiskit]` installed |
+
+The earlier 7-field HMAC MVP (`src/pea/provenance.py`, `src/pea/controller.py`, 16 tests in `tests/test_pipeline.py`)
+is retained only as the historical MVP baseline. HMAC is a shared-secret MAC, not a signature, and is not used by
+protocol v0.3.
+
+### Changes from v0.2
+
+1. **Health policy v0.3** (`src/pea/health_policy.py`) replaces the demo-only `HealthReport` in the signed path:
+   batch checks plus demonstration repetition count test (RCT) and adaptive proportion test (APT) plus an
+   interpretable telemetry envelope. The old `pea.health.HealthReport`/`assess_batch` remain in the repository
+   only as the legacy MVP check and as the batch-statistics helper used inside v0.3.
+2. **Telemetry vector and envelope** (`src/pea/telemetry.py`, `src/pea/envelope.py`): per-batch synthetic
+   telemetry with a canonical digest and a fail-closed envelope policy. Missing mandatory telemetry is FAIL, never
+   imputed.
+3. **Synthetic/simulated fault generator** (`src/pea/faults.py`): deterministic, labelled E0/E2–E6 cases for
+   software evaluation of the health policy.
+4. **Health binding changed:** the signed digest now covers the full v0.3 `HealthAssessment` (domain-separated),
+   including the telemetry digest, envelope flags, demonstration RCT/APT statistics and reasons.
+5. **Domain strings bumped to v0.3** for `evidence_id`, signing message, `key_id` and the Qiskit simulator seed,
+   so v0.2 and v0.3 artefacts can never be confused. The frozen vector was replaced by
+   `tests/vectors/evidence_v0_3_vector.json`.
+6. Package version bumped to `0.3.0`. The gate, ledger, audit and consumer behaviour are otherwise as in v0.2
+   (see §5–§6 and the v0.2 document for the unchanged low-level rules).
+
+---
+
+## 1. Roles and trust boundary
+
+```text
+SyntheticSource (untrusted stand-in for photonic PPES)  +  synthetic/simulated TelemetryVector
+   │  batch {batch_id, job_id, payload}
+   ▼
+Health policy v0.3 (host-side, demonstration parameters) ──► HealthAssessment (counts, RCT/APT, envelope, reasons)
+   │
+   ▼
+Evidence builder + signer (Ed25519 private key in process memory; demo/test custody only)
+   │  EvidenceRecord v0.3 + signature
+   ▼
+ReleaseGate  ──►  ApprovedRelease (immutable bytes + evidence + signature)  ──►  Consumer (re-verifies)
+```
+
+In this software prototype the host performs acquisition, telemetry generation, health assessment, signing and
+gating in one process. Consequently there is **no protection against a malicious host**: a host can fabricate
+telemetry and health reports. The telemetry digest binds the telemetry *object* to the signed health report, but
+it does not prove that the telemetry came from a sensor. Variant B (secure-element signing + hardware gate) and
+Variant C (in-gate signature verification) of the plan are required before making host-adversary claims, and the
+real telemetry channels and envelope limits must be supplied by the host laboratory (WP1/WP2).
+
+## 2. Health policy v0.3 (`src/pea/health_policy.py`)
+
+### 2.1 Telemetry vector (`src/pea/telemetry.py`)
+
+A frozen `TelemetryVector` with schema `pea-telemetry/0.1`:
+
+| Field | Type | Constraint |
+|---|---|---|
+| `session_id` | text | non-empty |
+| `batch_id` | text | non-empty; cross-checked against the batch |
+| `sample_count` | int | `>= 0`; cross-checked against payload length |
+| `optical_power_dbm` | float or null | finite; ints are normalised to float |
+| `temperature_c` | float or null | finite; ints normalised to float |
+| `detector_bias_v` | float or null | finite; ints normalised to float |
+| `adc_clipping_count` | int or null | `>= 0` |
+| `clock_status` | enum text | `OK` / `LOST` / `UNKNOWN` |
+| `pulse_status` | enum text | `OK` / `DEGRADED` / `UNKNOWN` |
+| `configuration_id` | text | non-empty |
+| `calibration_id` | text | non-empty |
+| `calibration_age_s` | int or null | `>= 0` |
+| `schema_version` | text | must equal `pea-telemetry/0.1` |
+
+`None` means "not measured / unknown". The three physical readings are normalised to float so the canonical map is
+stable; integers, booleans, non-finite floats and unknown enum values are rejected with `TelemetryError`.
+`telemetry_digest = SHA-256(CBOR_canonical(map of the 13 fields))`. Floats are permitted **only** in this
+telemetry map, not in evidence records or health-report bodies.
+
+Not included in the vector (see `docs/data_dictionary/DATA_DICTIONARY.md`): `job_id` (bound separately in the
+evidence record), `sample_rate_hz`, `firmware_digest` (in `EvidenceContext`), local/UTC timestamps. These stay
+TBC until the host laboratory confirms what can be instrumented.
+
+### 2.2 Envelope policy (`src/pea/envelope.py`)
+
+`EnvelopePolicy` holds interpretable per-field limits and approved identifier sets. Bounds are **inclusive**.
+`evaluate_envelope(telemetry, policy=SYNTHETIC_ENVELOPE_POLICY, *, expected_batch_id=None, expected_sample_count=None,
+expected_configuration_id=None, expected_calibration_id=None)` returns an `EnvelopeResult(passed, reasons,
+telemetry_digest, policy_id)` and never imputes a value. All failing checks are reported.
+
+Reason codes:
+
+- per reading: `<name>_missing` (value is `None`) or `<name>_out_of_range` for `optical_power_dbm`,
+  `temperature_c`, `detector_bias_v`; `adc_clipping_missing` / `adc_clipping_exceeded`;
+  `calibration_age_missing` / `calibration_age_exceeded`;
+- status: `clock_not_ok` (`clock_status != "OK"`), `pulse_not_ok` (`pulse_status != "OK"`);
+- identity: `configuration_not_approved`, `calibration_not_approved`;
+- cross-checks: `telemetry_batch_id_mismatch`, `telemetry_sample_count_mismatch`,
+  `telemetry_configuration_mismatch`, `telemetry_calibration_mismatch`.
+
+`SYNTHETIC_ENVELOPE_POLICY` is a **demonstration** policy for the synthetic fault generator and has no physical
+meaning: `policy_id="pea-envelope-synthetic-v0.3"`, optical power −12.0…−2.0 dBm, temperature 18.0…30.0 °C,
+detector bias 2.8…3.4 V, `max_adc_clipping_count=0`, `max_calibration_age_s=7 days`, allowed configuration ids
+`{"synthetic-config-001"}`, allowed calibration ids `{"synthetic-calibration-001"}`. It is **not calibrated on
+FONQP telemetry** and must not be presented as a real source envelope. Policy construction validates ranges
+(`low < high`, finite), non-negative integer limits and non-empty string identifier sets.
+
+### 2.3 Demonstration RCT and APT
+
+Defined for an **assumed** 8 bits per byte (uniform synthetic bytes) with per-test false-positive target
+`alpha = 2^-20`; constants are exposed in `health_policy.py`:
+
+- **RCT cutoff** (`rct_cutoff(alpha, assumed_h_bits)`): `1 + ceil(-log2(alpha) / H)` → **4** for the defaults.
+  `rct_max_run(payload)` is the longest run of identical consecutive bytes; the check fails when
+  `max_run >= cutoff`. A payload shorter than the cutoff is untestable and fails with
+  `rct_insufficient_samples` (never passes trivially).
+- **APT cutoff** (`apt_cutoff(window=1024, alpha, assumed_h_bits)`): the smallest integer `C` such that
+  `P(Binomial(window, 2^-H) >= C) <= alpha` → **18** for the defaults. `apt_max_count(payload, window)` is the
+  maximum, over all full windows of length `window`, of the count of the window's first byte inside that window.
+  The check fails when `max_count >= cutoff`; a payload shorter than the window fails with
+  `apt_insufficient_samples`.
+
+`apt_cutoff` is evaluated with exact binomial tail sums (`src/pea/stats.py`, log-space terms, no SciPy).
+**Claim boundary:** these are *RCT/APT-style demonstration checks for synthetic data*. They are not the exact
+NIST SP 800-90B procedures (the APT uses every sliding window rather than non-overlapping windows, and the
+cutoffs assume 8 bits/byte rather than being derived from a measured min-entropy assessment); no SP 800-90B
+validation or entropy claim is made. A real source requires cutoffs derived from its entropy assessment and
+envelope limits calibrated on laboratory development sessions.
+
+### 2.4 `HealthAssessment` and reason codes
+
+`assess_health(payload, telemetry, *, expected_batch_id, policy=SYNTHETIC_ENVELOPE_POLICY,
+health_policy_id=HEALTH_POLICY_ID, rct_cutoff_value=DEFAULT_RCT_CUTOFF, apt_window=APT_WINDOW,
+apt_cutoff_value=DEFAULT_APT_CUTOFF, expected_configuration_id=None, expected_calibration_id=None)` returns a
+frozen `HealthAssessment`:
+
+- identity/outcome: `policy_id`, `passed`, `batch_passed`, `envelope_passed`, `reasons` (tuple, ordered, deduplicated
+  by construction), and `passed == (len(reasons) == 0)`;
+- batch counts from `pea.health.assess_batch`: `sample_count`, `unique_count`, `saturation_count`,
+  `repeated_adjacent_count`;
+- RCT/APT: `rct_cutoff`, `rct_max_run`, `rct_passed`, `apt_window`, `apt_cutoff`, `apt_max_count`, `apt_passed`;
+- envelope binding: `telemetry_digest` (32 bytes), `calibration_age_s` (int or null), `clock_status`,
+  `pulse_status`.
+
+Reasons aggregate from all stages (no short-circuit). Batch reasons are the legacy demo codes
+`batch_too_small`, `empty_batch`, `low_byte_diversity_demo_check`, `high_extreme_byte_fraction_demo_check`,
+`high_adjacent_repeat_fraction_demo_check`; then `rct_insufficient_samples` / `rct_failed`; then
+`apt_insufficient_samples` / `apt_failed`; then the envelope codes listed in §2.2. The batch thresholds remain
+**demo-only** (`sample_count >= 128`, unique fraction `>= 0.20`, extreme-byte fraction `<= 0.05`, adjacent
+repeats `<= 0.10`) and are not derived from photonic telemetry.
+
+### 2.5 Signed health report digest
+
+```text
+report_digest = SHA-256("pea-health-report-v0.3\x00" || CBOR_canonical({
+  "policy_id": <health policy id>,
+  "passed": <bool>,
+  "batch_passed": <bool>,
+  "sample_count": <uint>,
+  "unique_count": <uint>,
+  "saturation_count": <uint>,
+  "repeated_adjacent_count": <uint>,
+  "rct_cutoff": <uint>, "rct_max_run": <uint>, "rct_passed": <bool>,
+  "apt_window": <uint>, "apt_cutoff": <uint>, "apt_max_count": <uint>, "apt_passed": <bool>,
+  "envelope_passed": <bool>,
+  "telemetry_digest": <bytes(32)>,
+  "calibration_age_s": <uint|null>,
+  "clock_status": <text>, "pulse_status": <text>,
+  "reasons": [<text>, ...]
+}))
+```
+
+Only restricted CBOR types appear in the body (no floats). The evidence record carries
+`health{passed, policy_id, report_digest}`; the gate receives the full `HealthAssessment` independently of the
+evidence and recomputes the digest with the policy id taken from the evidence. A substituted report, a changed
+telemetry digest or a host-asserted PASS is therefore rejected. The gate's approved health policy id defaults to
+`pea-health-envelope-v0.3` and must match both `evidence.health.policy_id` and `health_report.policy_id`.
+
+### 2.6 Synthetic and simulated fault generator (`src/pea/faults.py`)
+
+`generate_case(master_seed, index, fault_id, variant=None, *, policy=SYNTHETIC_ENVELOPE_POLICY)` is deterministic
+in its arguments and returns `FaultCase(fault_id, variant, execution_label, description, batch, telemetry,
+expected_detection, expected_reason)`. `generate_cases(fault_id, n, *, seed=20261231)` cycles variants. Execution
+labels are **`SYNTHETIC`** (software-generated payload or metadata fault) or **`SIMULATED`** (software emulation of
+an instrument/hardware-level fault); neither is a physical measurement or laboratory perturbation.
+
+| Class | Variants | Label | Primary expected reason(s) |
+|---|---|---|---|
+| E0 | `normal` | SYNTHETIC | none; must pass |
+| E2 | `attenuation`, `thermal_drift` | SIMULATED | `optical_power_dbm_out_of_range`, `temperature_c_out_of_range` |
+| E2 | `missing_optical_power` | SYNTHETIC | `optical_power_dbm_missing` |
+| E3 | `adc_clipping` | SIMULATED | `adc_clipping_exceeded` (extremes in payload also trip demo/APT checks) |
+| E4 | `stuck_run` (64 equal bytes), `repeated_pattern` (0x42 every 16 bytes) | SYNTHETIC | `rct_failed`; `apt_failed` |
+| E5 | `missing_samples` (32 bytes removed; telemetry keeps the count) | SYNTHETIC | `telemetry_sample_count_mismatch` |
+| E5 | `clock_lost`, `pulse_degraded` | SIMULATED | `clock_not_ok`, `pulse_not_ok` |
+| E6 | `stale_calibration`, `calibration_not_approved`, `configuration_not_approved` | SYNTHETIC | `calibration_age_exceeded`, `calibration_not_approved`, `configuration_not_approved` |
+
+**Not covered by this generator / health policy:** sample reordering and timing discontinuities without a count
+change (E5 sequence/timing row) are not detectable by a byte-level health test or payload digest; that needs
+host-lab sequence/timing instrumentation bound into acquisition metadata. E1/E7–E12 remain gate/protocol
+scenarios covered by the protocol tests, not by the fault generator.
+
+## 3. Canonical encoding and frozen vector
+
+Unchanged from v0.2: deterministic CBOR (RFC 8949 §4.2, `cbor2` `canonical=True`) with a restricted profile
+(maps, arrays, text, bytes, unsigned integers, booleans, null; no floats, tags, indefinite lengths or duplicate
+keys) and a strict parser that rejects non-canonical input.
+
+The frozen vector is `tests/vectors/evidence_v0_3_vector.json` (deterministic TEST-ONLY key `bytes(range(32))`,
+`SyntheticSource(seed=12345)`, batch 2048 bytes, `job-vector-001`, counter 7, explicit synthetic telemetry and
+context, `firmware_digest = SHA-256(b"synthetic-vector-firmware-v0.3")`). `FrozenVectorTests` reproduces payload
+digest, health counts, RCT/APT statistics, telemetry digest, health-report digest, `evidence_id`, canonical CBOR,
+signing message and signature **byte-for-byte**. The earlier v0.2 vector was deleted when the v0.3 domains and
+health binding replaced it; any future change to encoding or field semantics must bump the schema version and
+replace the vector deliberately.
+
+## 4. EvidenceRecord v0.3
+
+### 4.1 Fields
+
+The 18 top-level fields and their constraints are unchanged from v0.2; only the schema version and the domain
+strings change, and the health field now binds the v0.3 report:
+
+| Field | Type | Constraint / meaning |
+|---|---|---|
+| `schema_version` | text | must equal `"pea-evidence/0.3"` |
+| `evidence_id` | bytes(16) | first 16 bytes of `SHA-256("pea-evidence-id-v0.3\x00" ‖ CBOR(body without evidence_id))` |
+| `source_id`, `acquisition_id`, `configuration_id`, `calibration_id`, `controller_id` | text | non-empty identifiers |
+| `firmware_digest` | bytes(32) | measured firmware/bitstream identity (supplied by caller; not measured by this code) |
+| `batch_id`, `job_id` | text | non-empty; copied from the batch and checked at the gate |
+| `sample_count` | uint | `len(payload)` at build time; checked against payload length at the gate |
+| `payload_digest` | bytes(32) | `SHA-256(payload)` exactly as released |
+| `raw_digest` | bytes(32) or null | optional raw-sample digest; defaults to `None` |
+| `health.passed` | bool | must be `true` for release |
+| `health.policy_id` | text | must equal the gate's approved health policy id |
+| `health.report_digest` | bytes(32) | digest of the full v0.3 `HealthAssessment` (§2.5) |
+| `counter` | uint | positive; strictly greater than the last consumed counter |
+| `timestamp` | uint or null | optional; supplementary only — clock trust is not established, builders default to `None` |
+| `policy_version` | text | non-empty; must equal the gate's approved policy version |
+| `key_id` | text | 16 lowercase hex chars; see §4.2 |
+
+Strict parsing (`evidence_from_map`) requires the exact field set and exact types; booleans are not accepted as
+integers and vice versa. The public constants `SCHEMA_VERSION`, `SIGNING_DOMAIN`, `EVIDENCE_ID_DOMAIN` and
+`HEALTH_POLICY_ID` in `src/pea/protocol.py` reflect the v0.3 values.
+
+### 4.2 Keys and signatures
+
+- `key_id = SHA-256("pea-key-id-v0.3\x00" ‖ raw_public_key).hex()[:16]`.
+- Signing message: `b"pea-evidence-v0.3\x00" ‖ SHA-256(CBOR_canonical(record_map_including_evidence_id))`.
+- `signature = Ed25519_sign(private_key, signing_message)` (64 bytes, via `cryptography`/OpenSSL).
+- Verification returns `False` (never raises) for wrong type, wrong length, wrong key id, wrong key or bad
+  signature. Key custody remains in-process memory only; `private_bytes()`/`to_pem()` are for test fixtures only.
+
+### 4.3 Construction and decoding API (`src/pea/protocol.py`)
+
+`EvidenceContext`, `build_evidence_record(batch, health_report, counter, context, key_id, *, timestamp=None,
+raw_digest=None, health_policy_id=HEALTH_POLICY_ID)`, `canonical_record_bytes`, `evidence_to_map`, `sign_record`,
+`verify_record`, `decode_canonical_record_bytes`, `health_report_digest`, `make_health_summary` behave as in v0.2
+except that `health_report` must be a `HealthAssessment`. `decode_canonical_record_bytes` validates the map,
+recomputes `evidence_id` and requires byte-identical canonical re-encoding (rejects non-canonical key order,
+duplicate keys, trailing bytes and alternative encodings).
+
+## 5. Freshness ledger and release gate (unchanged behaviour)
+
+The ledger (`src/pea/ledger.py`) and gate (`src/pea/gate.py`) are unchanged from v0.2 apart from typing the health
+report as `HealthAssessment` and additionally requiring `health_report.policy_id` to equal the approved id. In
+summary:
+
+- Ledger: one JSON document with an unkeyed SHA-256 integrity checksum, atomic temp+fsync+replace writes, strict
+  load validation, freshness predicate `counter > last_counter` and unseen batch/evidence ids; any failure raises
+  `LedgerError`; single-writer/one-process only, no rollback resistance against a host with file write access.
+- Gate states: `BOOT → SELF_CHECK → WAIT_REQUEST → CAPTURE_BATCH → CHECK_HEALTH → VERIFY_EVIDENCE →
+  CHECK_FRESHNESS_AND_JOB → RELEASE | DENY → WAIT_REQUEST`; sticky `FAULT` on ledger commit failure, unexpected
+  internal error or audit failure; `recover(token)` only from `FAULT` after reloading a valid ledger; `reset()`
+  returns to `BOOT` (ignored in `FAULT`); any `authorize` before `self_check` is denied.
+- Request checks and reason codes are as listed in v0.2 §5.3, with the health stage now checking the
+  `HealthAssessment` type, `report.passed is True`, recomputed digest, report policy id and evidence health
+  policy id. A policy denial consumes no freshness state; a crash after ledger commit burns the batch (fail-safe).
+- `ApprovedRelease` is an immutable Python value object (`payload`, `evidence`, `signature`, `gate_id`); this is
+  an API contract, not a memory-protection or DMA boundary.
+
+## 6. Consumers and audit
+
+- `VerifiedWorkflowConsumer`/`MockVerifiedConsumer` re-verify an `ApprovedRelease` exactly as in v0.2 (payload
+  digest, length, signature, policy version, health policy id, `health.passed`, job id); the consumer checks the
+  signed health summary and does not re-run the health policy.
+- `QiskitWorkflowConsumer` (optional `[qiskit]`, `qiskit>=2.0`) derives its `StatevectorSampler` seed from
+  `SHA-256("pea-qiskit-seed-v0.3\x00" ‖ payload_digest)[:8]` and remains a **seeded simulator demonstration**, not
+  a QRNG or quantum processor and not evidence of quantum or photonic entropy.
+- `AuditLogger` is unchanged: append-only JSONL by convention, no secrets/signatures/payload bytes, not
+  tamper-evident, not fsync'd per append.
+
+## 7. Invariants and verification status
+
+| ID | Property (plan §3.4) | Software implementation | Status in this prototype |
+|---|---|---|---|
+| I1 | release → health passed ∧ envelope passed | `CHECK_HEALTH` requires a consistent `HealthAssessment` with `passed=True`, matching policy id and digest; passing requires batch, RCT/APT and envelope checks with no reasons | **Tested in software** on synthetic/simulated data; envelope limits and RCT/APT parameters are demonstration values; RTL/formal and physical validation pending |
+| I2 | release → valid evidence signature | Ed25519 verify fail-closed; untrusted key rejected; malformed signature never raises | **Tested in software**; assumption: `cryptography`/OpenSSL Ed25519 correctness and key secrecy; formal contract pending |
+| I3 | release → digest matches | payload SHA-256 and length compared in constant time; consumer re-checks | **Tested in software**; hardware buffer ownership not addressed |
+| I4 | release → job binding | evidence job equals batch job and expected job | **Tested in software**; RTL formal pending |
+| I5 | consumed counter/evidence is never accepted again | strict counter + consumed batch/evidence IDs in a persisted JSON ledger; survives gate restart | **Tested in software for one host/process and restarts**; not rollback-resistant against a host that can rewrite ledger + checksum; not multi-process safe |
+| I6 | after reset, no release before self-test and state recovery | `reset()` → `BOOT`; `authorize` before `self_check` denied; corrupt ledger at boot → `FAULT`; recovery requires token; repaired state required | **Tested in software**; power-loss/RTL semantics pending |
+| I7 | fault state blocks output until authorised recovery | sticky `FAULT` on commit failure, internal error, audit failure; `recover` only from `FAULT` with token and valid ledger | **Tested in software** (fault injection via mocks); RTL formal pending |
+| I8 | released bytes = bytes covered by verified digest | payload copied to immutable `bytes`; digest verified in gate and re-verified by consumer | **Partial only**; no TOCTOU-safe buffer ownership or DMA protection — requires Variant B/C hardware (WP6) |
+
+Nothing in this table is a formal proof. Machine-checked properties on RTL (SymbiYosys/SMT) remain WP6 and must
+be reported separately from tests, as required by the plan. The Qiskit and software gate are not hardware.
+
+## 8. Tests and traceability
+
+Run from the repository root (Python 3.11+):
+
+```bash
+python -m pip install -e ".[dev]"        # cryptography, cbor2, python-docx, pytest
+python -m unittest discover -s tests -v  # 108 tests; 3 Qiskit tests skipped unless installed
+python -m pip install -e ".[qiskit]"     # optional: enables QiskitWorkflowConsumer tests
+python run_demo.py                       # legacy MVP demo (HMAC, in-memory state)
+python run_protocol_demo.py              # protocol v0.3 demo (Ed25519, health envelope, persistent ledger, fault/recovery)
+```
+
+Test files: `tests/test_pipeline.py` (legacy MVP, 16), `tests/test_protocol.py` (keys, canonical CBOR,
+tamper/signature/parsing, frozen v0.3 vector), `tests/test_gate.py` (lifecycle, binding, health, freshness, faults,
+recovery, audit), `tests/test_consumer.py` (mock + optional Qiskit), `tests/test_health_policy.py` (telemetry,
+envelope, RCT/APT demonstration checks, health report digest, synthetic fault generator, every E0/E2–E6 variant),
+`tests/test_stats.py` (exact binomial tails and Clopper–Pearson intervals with reference values). Test names are
+the evidence for the status column in §7 and for T1–T4, T5–T7, T10, T12 in the threat model; see also the
+coverage column in `experiments/protocols/EXPERIMENT_MATRIX.md`.
+
+## 9. Declared limitations (residual risk)
+
+1. **No physical source, no entropy claim.** All payloads are deterministic synthetic bytes and all telemetry is
+   synthetic or simulated; the envelope is a demonstration policy, and RCT/APT-style checks are demonstration
+   parameters under an assumed 8 bits/byte. Nothing here is min-entropy estimation, NIST SP 800-90B validation
+   or a measurement of the FONQP source.
+2. **Host is trusted in this software variant.** Signing key, telemetry and health assessment are in the host
+   process; a malicious host can sign arbitrary evidence or fabricate telemetry. Host-adversary claims require
+   Variant B/C.
+3. **Ledger rollback and concurrency.** Plain SHA-256 checksum, single-writer, no anti-rollback storage. A host
+   with file-write access can roll back state. Do not present I5 as a hardware-backed guarantee.
+4. **TOCTOU / I8** is not enforced at a hardware data boundary; only a Python immutable-bytes contract exists.
+5. **Clock trust** is not established; `timestamp` is optional/supplementary and defaults to `None`.
+6. **Key management** (rotation, revocation beyond `key_id`, secure storage, post-quantum migration) is not
+   implemented.
+7. **Audit log** is append-only by convention, not tamper-evident or fsync'd on every append.
+8. **Qiskit consumer** demonstrates workflow integration on the `StatevectorSampler` simulator only; counts are
+   seeded from the (synthetic) payload digest and are not random or quantum.
+9. **Fault generator coverage** is limited to the E0/E2–E6 synthetic/simulated cases in §2.6; sample reordering,
+   timing jitter and physical drift are not covered; no physical experiment has been run.
+10. **Formal verification** (I1–I8) and FPGA/SoC implementation are not started; plan gates G3–G4 still apply.
+
+## 10. Next steps (plan WP3–WP6)
+
+1. **Calibration and held-out protocol (WP2/WP3).** Replace the demonstration envelope and assumed-entropy
+   RCT/APT parameters with limits and cutoffs derived from laboratory development sessions and a defensible
+   entropy assessment; freeze the analysis plan before held-out data. Bump `policy_id` / `health_policy_id` with
+   any change.
+2. **Adversarial test report and restart semantics (WP4/WP5, Gate G3).** Consolidate the negative-path tests
+   into a documented adversarial report; define reset/power-loss semantics at each state transition and test
+   them; add key rotation/revocation and audit tamper-evidence as separate increments.
+3. **Variant B/C boundary (WP6).** Protected key + hardware/SoC gate that owns the payload buffer, enforces
+   commit-then-release semantics and provides rollback-resistant counter storage. Only then revisit I5–I8 as
+   hardware claims.
+4. **RTL and formal checks (WP6).** Implement the release-gate FSM in RTL, run SymbiYosys/SMT checks for
+   I1–I4, I6, I7, and report proved vs assumed vs tested separately.
+5. **Lab-run mode.** Signed manifests per session, key from a file/environment secret or secure element (never
+   committed), rotation/revocation procedure, audit export for the pre-registered evaluation; freeze this
+   specification with the pre-registration record before any held-out data collection.

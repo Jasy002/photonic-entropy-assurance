@@ -1,10 +1,10 @@
-"""Ed25519 key helpers for evidence protocol v0.2.
+"""Ed25519 key helpers for evidence protocol v0.3.
 
 Uses the OpenSSL-backed ``cryptography`` library; no custom cryptographic
 primitives are implemented here. Software key custody is for research and
 testing only — production key management is out of scope (see threat model).
 
-Key identifier: first 16 hex characters of SHA-256("pea-key-id-v0.2\\x00" || raw 32-byte public key).
+Key identifier: first 16 hex characters of SHA-256("pea-key-id-v0.3\\x00" || raw 32-byte public key).
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-KEY_ID_DOMAIN = b"pea-key-id-v0.2\x00"
+KEY_ID_DOMAIN = b"pea-key-id-v0.3\x00"
 ED25519_KEY_LEN = 32
 ED25519_SIGNATURE_LEN = 64
 

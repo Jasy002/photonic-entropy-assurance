@@ -2,7 +2,7 @@
 
 These checks are not entropy estimation and are not NIST SP 800-90B validation.
 Thresholds are deliberately labelled as demo-only. The integer counts are
-stable inputs to the signed health-summary digest in protocol v0.2.
+stable integer inputs to the v0.3 health report in ``pea.health_policy``; this module is also the legacy MVP batch check.
 """
 from __future__ import annotations
 

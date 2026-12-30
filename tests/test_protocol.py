@@ -1,7 +1,9 @@
-"""Tests for evidence protocol v0.2: canonical CBOR, schema validation, Ed25519."""
+"""Tests for evidence protocol v0.3: canonical CBOR, schema validation, Ed25519."""
 from __future__ import annotations
 
 import hashlib
+import json
+import random
 import sys
 import unittest
 from dataclasses import replace
@@ -11,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cbor2
 
-from pea.health import assess_batch
+from pea.faults import normal_telemetry
+from pea.health_policy import assess_health
 from pea.keys import (
     KeyFormatError,
     Signer,
@@ -85,20 +88,33 @@ class KeyTests(unittest.TestCase):
         self.assertTrue(verifier.verify(message, bytearray(good)))  # bytes-like signature accepted
 
 
+def _health(batch, *, tag: str = "protocol-unit-test"):
+    """Synthetic health assessment with in-range synthetic telemetry."""
+    telemetry = normal_telemetry(
+        batch,
+        rng=random.Random(f"pea-test:{tag}:{batch.batch_id}"),
+        session_id=f"syn-session-{tag}",
+    )
+    return (
+        assess_health(batch.payload, telemetry, expected_batch_id=batch.batch_id),
+        telemetry,
+    )
+
+
 class ProtocolRecordTests(unittest.TestCase):
     def setUp(self):
         self.signer = Signer.from_private_bytes(TEST_PRIVATE_KEY)
         self.verifier = self.signer.verifier()
         self.source = SyntheticSource(seed=12345)
         self.batch = self.source.acquire("job-A", 2048)
-        self.health = assess_batch(self.batch.payload)
+        self.health, self.telemetry = _health(self.batch)
         self.context = EvidenceContext(
             source_id="SYNTHETIC_TEST_SOURCE",
             acquisition_id="acq-001",
             configuration_id="cfg-001",
             calibration_id="cal-001",
             controller_id="gate-unit-test",
-            firmware_digest=hashlib.sha256(b"unit-test-firmware-v0.2").digest(),
+            firmware_digest=hashlib.sha256(b"unit-test-firmware-v0.3").digest(),
             policy_version="demo-v1",
         )
         self.record = build_evidence_record(
@@ -130,7 +146,7 @@ class ProtocolRecordTests(unittest.TestCase):
         )
         self.assertNotEqual(changed.evidence_id, self.record.evidence_id)
         other_batch = self.source.acquire("job-A", 2048)
-        other_health = assess_batch(other_batch.payload)
+        other_health, _ = _health(other_batch, tag="other")
         changed_batch = build_evidence_record(
             other_batch, other_health, counter=1, context=self.context, key_id=self.signer.key_id
         )
@@ -161,7 +177,9 @@ class ProtocolRecordTests(unittest.TestCase):
         base = health_report_digest(self.health)
         self.assertEqual(len(base), 32)
         self.assertNotEqual(base, health_report_digest(self.health, "other-policy"))
-        unhealthy = assess_batch(bytes(512))
+        # Same telemetry claims 2048 samples but the payload is 512 saturated zero bytes.
+        unhealthy = assess_health(bytes(512), self.telemetry, expected_batch_id=self.batch.batch_id)
+        self.assertFalse(unhealthy.passed)
         self.assertNotEqual(base, health_report_digest(unhealthy))
         summary = make_health_summary(self.health)
         self.assertTrue(summary.passed)
@@ -244,42 +262,70 @@ class ProtocolRecordTests(unittest.TestCase):
 
     def test_signing_message_has_domain_separation(self):
         message = signing_message(self.record)
-        self.assertTrue(message.startswith(b"pea-evidence-v0.2\x00"))
-        self.assertEqual(len(message), len(b"pea-evidence-v0.2\x00") + 32)
+        self.assertTrue(message.startswith(b"pea-evidence-v0.3\x00"))
+        self.assertEqual(len(message), len(b"pea-evidence-v0.3\x00") + 32)
 
 
 class FrozenVectorTests(unittest.TestCase):
-    """Reproduce the frozen protocol v0.2 vector from tests/vectors/."""
+    """Reproduce the frozen protocol v0.3 vector from tests/vectors/."""
 
     @classmethod
     def setUpClass(cls):
-        import json
-
-        vector_path = Path(__file__).resolve().parent / "vectors" / "evidence_v0_2_vector.json"
+        vector_path = Path(__file__).resolve().parent / "vectors" / "evidence_v0_3_vector.json"
         cls.vector = json.loads(vector_path.read_text(encoding="utf-8"))
 
     def test_frozen_vector_reproduces_byte_for_byte(self):
+        from pea.telemetry import TelemetryVector
+
         v = self.vector
+        e = v["expected"]
         signer = Signer.from_private_bytes(bytes.fromhex(v["private_key_hex"]))
-        self.assertEqual(signer.key_id, v["expected"]["key_id"])
+        self.assertEqual(signer.key_id, e["key_id"])
         source = SyntheticSource(seed=v["source"]["seed"])
         batch = source.acquire(v["source"]["job_id"], v["source"]["payload_len"])
-        self.assertEqual(batch.batch_id, v["expected"]["batch_id"])
-        self.assertEqual(
-            hashlib.sha256(batch.payload).hexdigest(), v["expected"]["payload_sha256_hex"]
+        self.assertEqual(batch.batch_id, e["batch_id"])
+        self.assertEqual(hashlib.sha256(batch.payload).hexdigest(), e["payload_sha256_hex"])
+
+        t = v["telemetry"]
+        telemetry = TelemetryVector(
+            session_id=t["session_id"],
+            batch_id=batch.batch_id,
+            sample_count=t["sample_count"],
+            optical_power_dbm=t["optical_power_dbm"],
+            temperature_c=t["temperature_c"],
+            detector_bias_v=t["detector_bias_v"],
+            adc_clipping_count=t["adc_clipping_count"],
+            clock_status=t["clock_status"],
+            pulse_status=t["pulse_status"],
+            configuration_id=t["configuration_id"],
+            calibration_id=t["calibration_id"],
+            calibration_age_s=t["calibration_age_s"],
         )
-        report = assess_batch(batch.payload)
-        self.assertEqual(report.passed, v["expected"]["health_passed"])
-        counts = {
-            "sample_count": report.sample_count,
-            "unique_count": report.unique_count,
-            "saturation_count": report.saturation_count,
-            "repeated_adjacent_count": report.repeated_adjacent_count,
-        }
-        self.assertEqual(counts, v["expected"]["health_counts"])
-        self.assertEqual(list(report.reasons), v["expected"]["health_reasons"])
+        report = assess_health(
+            batch.payload,
+            telemetry,
+            expected_batch_id=batch.batch_id,
+            expected_configuration_id=v["context"]["configuration_id"],
+            expected_calibration_id=v["context"]["calibration_id"],
+        )
+        self.assertEqual(report.passed, e["health_passed"])
+        self.assertTrue(report.passed, report.reasons)
+        self.assertEqual(list(report.reasons), e["health_reasons"])
+        self.assertEqual(report.rct_cutoff, e["rct_cutoff"])
+        self.assertEqual(report.rct_max_run, e["rct_max_run"])
+        self.assertEqual(report.apt_window, e["apt_window"])
+        self.assertEqual(report.apt_cutoff, e["apt_cutoff"])
+        self.assertEqual(report.apt_max_count, e["apt_max_count"])
+        self.assertEqual(report.telemetry_digest.hex(), e["telemetry_digest_hex"])
+        self.assertEqual(health_report_digest(report).hex(), e["health_report_digest_hex"])
         self.assertEqual(
-            health_report_digest(report).hex(), v["expected"]["health_report_digest_hex"]
+            {
+                "sample_count": report.sample_count,
+                "unique_count": report.unique_count,
+                "saturation_count": report.saturation_count,
+                "repeated_adjacent_count": report.repeated_adjacent_count,
+            },
+            e["health_counts"],
         )
 
         c = v["context"]
@@ -295,17 +341,16 @@ class FrozenVectorTests(unittest.TestCase):
         record = build_evidence_record(
             batch, report, v["counter"], context, signer.key_id, timestamp=v["timestamp"]
         )
-        self.assertEqual(record.evidence_id.hex(), v["expected"]["evidence_id_hex"])
+        self.assertEqual(record.evidence_id.hex(), e["evidence_id_hex"])
         encoded = canonical_record_bytes(record)
-        self.assertEqual(encoded.hex(), v["expected"]["canonical_cbor_hex"])
-        self.assertEqual(signing_message(record).hex(), v["expected"]["signing_message_hex"])
+        self.assertEqual(encoded.hex(), e["canonical_cbor_hex"])
+        self.assertEqual(signing_message(record).hex(), e["signing_message_hex"])
         signature = sign_record(record, signer)
-        self.assertEqual(signature.hex(), v["expected"]["signature_hex"])
+        self.assertEqual(signature.hex(), e["signature_hex"])
 
         decoded = decode_canonical_record_bytes(encoded)
         self.assertEqual(decoded, record)
-        self.assertTrue(verify_record(decoded, bytes.fromhex(v["expected"]["signature_hex"]), signer.verifier()))
-
+        self.assertTrue(verify_record(decoded, bytes.fromhex(e["signature_hex"]), signer.verifier()))
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,16 +1,17 @@
-"""Evidence protocol v0.2: canonical encoding and Ed25519 authentication.
+"""Evidence protocol v0.3: canonical encoding and Ed25519 authentication.
 
-Design (see docs/protocol/EVIDENCE_PROTOCOL_V0_2.md):
+Design (see docs/protocol/EVIDENCE_PROTOCOL_V0_3.md):
 
 * Evidence records are encoded as deterministic CBOR (RFC 8949 section 4.2)
   using the vetted ``cbor2`` library in canonical mode.
 * ``evidence_id`` is the first 16 bytes of
-  SHA-256("pea-evidence-id-v0.2\\x00" || canonical(body without evidence_id)).
-* Signature message = b"pea-evidence-v0.2\\x00" || SHA-256(canonical(record)).
+  SHA-256("pea-evidence-id-v0.3\\x00" || canonical(body without evidence_id)).
+* Signature message = b"pea-evidence-v0.3\\x00" || SHA-256(canonical(record)).
 * Ed25519 signing/verification is delegated to ``cryptography``; this module
   implements only the record format and binding rules, not cryptography.
-* The health field binds the signed *summary* of the full HealthReport
-  (integer counts + reasons + policy id), not a bare boolean.
+* The health field binds the signed *summary* of the full v0.3 health report
+  (``pea.health_policy.HealthAssessment``: batch counts, demonstration RCT/APT
+  outcomes, telemetry envelope outcome and telemetry digest), not a bare boolean.
 """
 from __future__ import annotations
 
@@ -20,13 +21,12 @@ from dataclasses import dataclass
 
 import cbor2
 
-from .health import DEMO_HEALTH_POLICY_ID, HealthReport
+from .health_policy import HEALTH_POLICY_ID, HealthAssessment, health_report_digest
 from .keys import Signer, Verifier
 
-SCHEMA_VERSION = "pea-evidence/0.2"
-SIGNING_DOMAIN = b"pea-evidence-v0.2\x00"
-EVIDENCE_ID_DOMAIN = b"pea-evidence-id-v0.2\x00"
-HEALTH_POLICY_ID = DEMO_HEALTH_POLICY_ID
+SCHEMA_VERSION = "pea-evidence/0.3"
+SIGNING_DOMAIN = b"pea-evidence-v0.3\x00"
+EVIDENCE_ID_DOMAIN = b"pea-evidence-id-v0.3\x00"
 DEFAULT_POLICY_VERSION = "demo-v1"
 
 DIGEST_LEN = 32
@@ -83,30 +83,6 @@ def _require_bytes(value: object, name: str, length: int | None = None) -> bytes
     return value  # type: ignore[return-value]
 
 
-def health_report_digest(report: HealthReport, policy_id: str = HEALTH_POLICY_ID) -> bytes:
-    """SHA-256 over canonical CBOR of integer counts, flags, reasons and policy id."""
-    _require_nonempty_text(policy_id, "policy_id")
-    if not isinstance(report, HealthReport):
-        raise ProtocolError("report must be a HealthReport")
-    _require(isinstance(report.passed, bool), "report.passed must be bool")
-    _require(_is_int(report.sample_count) and report.sample_count >= 0, "report.sample_count must be a non-negative int")
-    for name in ("unique_count", "saturation_count", "repeated_adjacent_count"):
-        value = getattr(report, name)
-        _require(_is_int(value) and value >= 0, f"report.{name} must be a non-negative int")
-    reasons = report.reasons
-    _require(isinstance(reasons, tuple) and all(isinstance(r, str) for r in reasons), "report.reasons must be a tuple of str")
-    body = {
-        "policy_id": policy_id,
-        "passed": report.passed,
-        "sample_count": report.sample_count,
-        "unique_count": report.unique_count,
-        "saturation_count": report.saturation_count,
-        "repeated_adjacent_count": report.repeated_adjacent_count,
-        "reasons": list(reasons),
-    }
-    return hashlib.sha256(cbor2.dumps(body, canonical=True)).digest()
-
-
 @dataclass(frozen=True)
 class HealthSummary:
     passed: bool
@@ -119,7 +95,11 @@ class HealthSummary:
         _require_bytes(self.report_digest, "health.report_digest", DIGEST_LEN)
 
 
-def make_health_summary(report: HealthReport, policy_id: str = HEALTH_POLICY_ID) -> HealthSummary:
+def make_health_summary(report: HealthAssessment, policy_id: str = HEALTH_POLICY_ID) -> HealthSummary:
+    """Signed summary of a full v0.3 health assessment (``pea.health_policy``)."""
+    _require_nonempty_text(policy_id, "policy_id")
+    if not isinstance(report, HealthAssessment):
+        raise ProtocolError("report must be a HealthAssessment")
     return HealthSummary(
         passed=report.passed,
         policy_id=policy_id,
@@ -228,7 +208,7 @@ def _compute_evidence_id(body: dict) -> bytes:
 
 def build_evidence_record(
     batch,
-    health_report: HealthReport,
+    health_report: HealthAssessment,
     counter: int,
     context: EvidenceContext,
     key_id: str,
@@ -237,11 +217,11 @@ def build_evidence_record(
     raw_digest: bytes | None = None,
     health_policy_id: str = HEALTH_POLICY_ID,
 ) -> EvidenceRecord:
-    """Construct a v0.2 evidence record over the exact batch payload bytes."""
+    """Construct a v0.3 evidence record over the exact batch payload bytes."""
     if not isinstance(context, EvidenceContext):
         raise ProtocolError("context must be an EvidenceContext")
-    if not isinstance(health_report, HealthReport):
-        raise ProtocolError("health_report must be a HealthReport")
+    if not isinstance(health_report, HealthAssessment):
+        raise ProtocolError("health_report must be a HealthAssessment")
     _require(_is_int(counter) and counter >= 1, "counter must be a positive int")
     _require(isinstance(key_id, str) and _KEY_ID_RE.fullmatch(key_id) is not None, "key_id must be 16 lowercase hex characters")
 
@@ -342,7 +322,7 @@ def verify_record(record: EvidenceRecord, signature: bytes, verifier: Verifier) 
 
 
 def evidence_from_map(data: object) -> EvidenceRecord:
-    """Strictly parse a schema v0.2 evidence map; reject missing, extra or mistyped fields."""
+    """Strictly parse a schema v0.3 evidence map; reject missing, extra or mistyped fields."""
     if not isinstance(data, dict):
         raise ProtocolError("evidence record must be a map")
     keys = set(data.keys())

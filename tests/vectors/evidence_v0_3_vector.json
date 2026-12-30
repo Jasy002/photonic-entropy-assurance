@@ -1,0 +1,60 @@
+{
+  "description": "Frozen protocol v0.3 test vector (health policy v0.3). TEST-ONLY key; synthetic bytes and synthetic telemetry; not a photonic source.",
+  "private_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "source": {
+    "type": "SyntheticSource",
+    "seed": 12345,
+    "job_id": "job-vector-001",
+    "payload_len": 2048
+  },
+  "telemetry": {
+    "type": "TelemetryVector (synthetic, not a measurement)",
+    "session_id": "syn-session-vector-001",
+    "batch_id": "syn-batch-000001",
+    "sample_count": 2048,
+    "optical_power_dbm": -3.5,
+    "temperature_c": 22.25,
+    "detector_bias_v": 3.05,
+    "adc_clipping_count": 0,
+    "clock_status": "OK",
+    "pulse_status": "OK",
+    "configuration_id": "synthetic-config-001",
+    "calibration_id": "synthetic-calibration-001",
+    "calibration_age_s": 3600
+  },
+  "context": {
+    "source_id": "SYNTHETIC_TEST_SOURCE",
+    "acquisition_id": "acq-vector-001",
+    "configuration_id": "synthetic-config-001",
+    "calibration_id": "synthetic-calibration-001",
+    "controller_id": "gate-vector-test",
+    "firmware_digest_hex": "80ad34d4c0a424d6d6d4996afbc4f422de2d5dd90913559df9e90bc179296023",
+    "policy_version": "demo-v1"
+  },
+  "counter": 7,
+  "timestamp": null,
+  "expected": {
+    "batch_id": "syn-batch-000001",
+    "payload_sha256_hex": "76a118b8dff8b076327ca8aa554a7a1db631f0c279b90b290158754746180932",
+    "health_passed": true,
+    "health_reasons": [],
+    "health_counts": {
+      "sample_count": 2048,
+      "unique_count": 256,
+      "saturation_count": 19,
+      "repeated_adjacent_count": 11
+    },
+    "rct_cutoff": 4,
+    "rct_max_run": 2,
+    "apt_window": 1024,
+    "apt_cutoff": 18,
+    "apt_max_count": 12,
+    "telemetry_digest_hex": "ba9fc49e93695c4f3a6ad560f64dea6c0791f4b4cd68dd097eefe6984f351a1a",
+    "health_report_digest_hex": "2ef6d03ed03805709a712d0c82c6cb59f0b44dfcd5e383d16762b4b5f7eac55c",
+    "key_id": "0c1d53270a2b5942",
+    "evidence_id_hex": "89cb4816a332c7665b635dc9d620f7f5",
+    "canonical_cbor_hex": "b2666865616c7468a366706173736564f569706f6c6963795f696478187065612d6865616c74682d656e76656c6f70652d76302e336d7265706f72745f64696765737458202ef6d03ed03805709a712d0c82c6cb59f0b44dfcd5e383d16762b4b5f7eac55c666a6f625f69646e6a6f622d766563746f722d303031666b65795f6964703063316435333237306132623539343267636f756e746572076862617463685f69647073796e2d62617463682d30303030303169736f757263655f69647553594e5448455449435f544553545f534f555243456974696d657374616d70f66a7261775f646967657374f66b65766964656e63655f69645089cb4816a332c7665b635dc9d620f7f56c73616d706c655f636f756e741908006d636f6e74726f6c6c65725f696470676174652d766563746f722d746573746e6163717569736974696f6e5f69646e6163712d766563746f722d3030316e63616c6962726174696f6e5f6964781973796e7468657469632d63616c6962726174696f6e2d3030316e7061796c6f61645f646967657374582076a118b8dff8b076327ca8aa554a7a1db631f0c279b90b2901587547461809326e706f6c6963795f76657273696f6e6764656d6f2d76316e736368656d615f76657273696f6e707065612d65766964656e63652f302e336f6669726d776172655f646967657374582080ad34d4c0a424d6d6d4996afbc4f422de2d5dd90913559df9e90bc17929602370636f6e66696775726174696f6e5f69647473796e7468657469632d636f6e6669672d303031",
+    "signing_message_hex": "7065612d65766964656e63652d76302e330026a31aac769ce90bdf732de5a739acf5fb97bb29369f280aeef8af7948645e08",
+    "signature_hex": "218fa40d42969c7333dba425e67a3ced5316bf45c7008e8a43b3463d4cc068be40fa3c4b2fad12c36c8f5804c5ab76bf098e709a8d45e229fc933566e5015d0f"
+  }
+}

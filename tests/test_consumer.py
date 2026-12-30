@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import random
 import sys
 import tempfile
 import unittest
@@ -14,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from pea.audit import AuditLogger
 from pea.consumer import MockVerifiedConsumer, QiskitWorkflowConsumer, VerifiedWorkflowConsumer
 from pea.gate import ApprovedRelease, ReleaseGate
-from pea.health import assess_batch
+from pea.faults import normal_telemetry
+from pea.health_policy import assess_health
 from pea.keys import Signer
 from pea.ledger import FreshnessLedger
 from pea.protocol import EvidenceContext, build_evidence_record, sign_record
@@ -28,14 +30,17 @@ def _make_release(tmp: Path, job_id: str = "job-A"):
     signer = Signer.generate()
     source = SyntheticSource(seed=777)
     batch = source.acquire(job_id, 2048)
-    health = assess_batch(batch.payload)
+    telemetry = normal_telemetry(
+        batch, rng=random.Random(f"pea-consumer-test:{job_id}"), session_id="syn-session-consumer"
+    )
+    health = assess_health(batch.payload, telemetry, expected_batch_id=batch.batch_id)
     context = EvidenceContext(
         source_id="SYNTHETIC_TEST_SOURCE",
         acquisition_id="acq-001",
         configuration_id="cfg-001",
         calibration_id="cal-001",
         controller_id="consumer-unit-test",
-        firmware_digest=hashlib.sha256(b"consumer-test-firmware-v0.2").digest(),
+        firmware_digest=hashlib.sha256(b"consumer-test-firmware-v0.3").digest(),
         policy_version=POLICY,
     )
     record = build_evidence_record(batch, health, 1, context, signer.key_id)

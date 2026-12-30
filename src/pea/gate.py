@@ -1,4 +1,4 @@
-"""Fail-closed release gate with explicit state transitions (protocol v0.2).
+"""Fail-closed release gate with explicit state transitions (evidence protocol v0.3).
 
 State flow per request:
     WAIT_REQUEST -> CAPTURE_BATCH -> CHECK_HEALTH -> VERIFY_EVIDENCE
@@ -21,15 +21,10 @@ from dataclasses import dataclass
 from enum import Enum
 
 from .audit import AuditLogger
-from .health import HealthReport
+from .health_policy import HEALTH_POLICY_ID, HealthAssessment, health_report_digest
 from .keys import ED25519_SIGNATURE_LEN, Verifier
 from .ledger import FreshnessLedger, LedgerError
-from .protocol import (
-    HEALTH_POLICY_ID,
-    EvidenceRecord,
-    health_report_digest,
-    verify_record,
-)
+from .protocol import EvidenceRecord, verify_record
 
 
 class GateState(str, Enum):
@@ -288,7 +283,7 @@ class ReleaseGate:
 
         # ---- CHECK_HEALTH -------------------------------------------------
         self._state = GateState.CHECK_HEALTH
-        if not isinstance(health_report, HealthReport):
+        if not isinstance(health_report, HealthAssessment):
             reasons.append("malformed_health_report")
         else:
             if health_report.passed is not True:
@@ -300,7 +295,9 @@ class ReleaseGate:
                 reasons.append("malformed_health_report")
             if report_digest is not None and not hmac.compare_digest(report_digest, evidence.health.report_digest):
                 reasons.append("health_report_digest_mismatch")
-        if evidence.health.policy_id != self._approved_health_policy_id:
+            if health_report.policy_id != self._approved_health_policy_id:
+                reasons.append("health_policy_mismatch")
+        if evidence.health.policy_id != self._approved_health_policy_id and "health_policy_mismatch" not in reasons:
             reasons.append("health_policy_mismatch")
         if evidence.health.passed is not True:
             reasons.append("evidence_reports_health_failure")

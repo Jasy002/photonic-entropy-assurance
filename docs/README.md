@@ -5,7 +5,8 @@
 | 1 | `review/PROPOSAL_AND_PLAN_REVIEW.md` | Is the proposal/roadmap sound? What was verified? What must change? |
 | 2 | `plan/BEST_RESEARCH_PLAN.md` | What is the adopted plan (v2)? Claims, hypotheses, architecture, timeline, gates, risks |
 | 3 | `plan/HOST_LAB_QUESTIONS.md` | What must be asked/confirmed with FONQP IIT Kharagpur and logged |
-| 4 | `protocol/EVIDENCE_PROTOCOL_V0_2.md` | Implemented protocol v0.2 specification: schema, canonical CBOR, Ed25519, ledger, gate states/reasons, invariant test status, residual risk |
+| 4 | `protocol/EVIDENCE_PROTOCOL_V0_3.md` | Implemented protocol v0.3 / health policy v0.3 specification: telemetry envelope, demonstration RCT/APT, synthetic fault generator, schema, canonical CBOR, Ed25519, ledger, gate states/reasons, invariant test status, residual risk |
+| 4a | `protocol/EVIDENCE_PROTOCOL_V0_2.md` | Historical first-increment specification (superseded by v0.3; kept as record) |
 | 5 | `threat_model/THREAT_MODEL.md` | Adversary, assumptions, threats T1–T12, control/test status |
 | 6 | `data_dictionary/DATA_DICTIONARY.md` | Telemetry, health report and evidence schema notes |
 | 7 | `literature/LITERATURE_MATRIX.csv` | Verified starting literature and standards |
