@@ -25,23 +25,29 @@ Status: schema draft. Fields marked **TBC** depend on what the host laboratory c
 
 Unknown/missing mandatory telemetry is treated as UNKNOWN/FAIL for release.
 
-## 2. HealthReport (MVP fields, to be extended)
+## 2. HealthReport (implemented v0.2 software fields; demo thresholds)
 
-| Field | Type | Meaning |
-|---|---|---|
-| `passed` | bool | True iff no mandatory check failed |
-| `sample_count` | int | bytes in batch |
-| `unique_fraction` | float | distinct byte values / 256 (demo diagnostic) |
-| `saturation_fraction` | float | fraction of bytes in {0x00, 0xFF} (demo diagnostic) |
-| `repeated_adjacent_fraction` | float | adjacent equal bytes / (n-1) (demo diagnostic) |
-| `reasons` | tuple[str, ...] | failed check codes |
-| `policy_id` / `report_digest` | planned | to be signed inside evidence (v0.2) |
+| Field | Type | Signed via `health.report_digest`? | Meaning |
+|---|---|---|---|
+| `passed` | bool | yes | True iff `reasons` is empty |
+| `sample_count` | int | yes | bytes in batch |
+| `unique_count` | int | yes | number of distinct byte values (0–256) |
+| `saturation_count` | int | yes | count of bytes in {0x00, 0xFF} |
+| `repeated_adjacent_count` | int | yes | count of `i>=1` with `payload[i] == payload[i-1]` |
+| `reasons` | tuple[str, ...] | yes (as ordered list) | failed check codes |
+| `unique_fraction` | float | no (derived) | `unique_count / 256` (demo diagnostic) |
+| `saturation_fraction` | float | no (derived) | `saturation_count / n` (demo diagnostic) |
+| `repeated_adjacent_fraction` | float | no (derived) | `repeated_adjacent_count / max(1, n-1)` (demo diagnostic) |
 
-MVP thresholds are demo-only: `unique_fraction >= 0.20`, `saturation_fraction <= 0.05`, `repeated_adjacent_fraction <= 0.10`, `sample_count >= 128`. They are not derived from photonic calibration data and must not be presented as validated.
+`health.policy_id` defaults to `"pea-health-demo-v1"`. `health.report_digest = SHA-256(CBOR_canonical({policy_id, passed, sample_count, unique_count, saturation_count, repeated_adjacent_count, reasons}))`; the evidence record stores `{passed, policy_id, report_digest}` and the gate receives the full `HealthReport` to recompute the digest. Integers are signed instead of floats so the signed representation is exact and deterministic.
 
-## 3. Target EvidenceRecord v0.2
+Current reason codes: `batch_too_small`, `empty_batch`, `low_byte_diversity_demo_check`, `high_extreme_byte_fraction_demo_check`, `high_adjacent_repeat_fraction_demo_check`.
 
-See `docs/plan/BEST_RESEARCH_PLAN.md` §3.2 for the full schema. Canonical encoding must be deterministic (CBOR RFC 8949 §4.2 or JCS RFC 8785). The MVP `Evidence` dataclass contains only: `source_label`, `batch_id`, `job_id`, `counter`, `payload_sha256`, `policy_version`, `health_passed`.
+Thresholds are **demo-only**: `sample_count >= 128`, `unique_fraction >= 0.20`, `saturation_fraction <= 0.05`, `repeated_adjacent_fraction <= 0.10`. They are not derived from photonic calibration data, not RCT/APT, and must not be presented as validated.
+
+## 3. EvidenceRecord v0.2 (implemented)
+
+`docs/protocol/EVIDENCE_PROTOCOL_V0_2.md` §3 is the authoritative field list, constraints, encoding and frozen test vector; `docs/plan/BEST_RESEARCH_PLAN.md` §3.2 is the design origin. Implemented fields: `schema_version`, `evidence_id`, `source_id`, `acquisition_id`, `configuration_id`, `calibration_id`, `controller_id`, `firmware_digest`, `batch_id`, `job_id`, `sample_count`, `payload_digest`, `raw_digest`, `health{passed, policy_id, report_digest}`, `counter`, `timestamp`, `policy_version`, `key_id`. Encoding is deterministic CBOR (RFC 8949 §4.2). The legacy MVP `Evidence` dataclass (`source_label`, `batch_id`, `job_id`, `counter`, `payload_sha256`, `policy_version`, `health_passed`, HMAC tag) is retained only as the historical baseline.
 
 ## 4. Dataset and manifest conventions
 

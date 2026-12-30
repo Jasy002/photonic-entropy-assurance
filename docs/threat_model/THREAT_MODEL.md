@@ -1,6 +1,6 @@
 # Threat Model (v0.2 draft)
 
-Status: working draft accompanying `docs/plan/BEST_RESEARCH_PLAN.md`. To be reviewed and signed off at Gate G1. Nothing here is a security claim until tested or formally checked.
+Status: working draft accompanying `docs/plan/BEST_RESEARCH_PLAN.md`. To be reviewed and signed off at Gate G1. Nothing here is a security claim until tested or formally checked. The "MVP status" column was updated on 31 December 2026 for the protocol v0.2 software prototype (`docs/protocol/EVIDENCE_PROTOCOL_V0_2.md`); it reports software unit-test status on synthetic data only, not hardware or formal verification.
 
 ## 1. Assets
 
@@ -37,16 +37,16 @@ Status: working draft accompanying `docs/plan/BEST_RESEARCH_PLAN.md`. To be revi
 | T2 | ADC saturation / clipping | Saturation counters, range checks, batch denial | Injected clipping test and release logs | Partial (extreme-byte fraction check, demo threshold) |
 | T3 | Stuck / repeated output | Source-appropriate RCT/APT + acquisition diagnostics | Fault detection with derived thresholds | Not implemented (adjacent-repeat demo check only) |
 | T4 | Sample deletion / reordering / timing fault | Sequence numbers, counts, timing checks bound into manifest/digest | Synthetic deletion/reordering tests | Not implemented |
-| T5 | Batch substitution / modification after signing | Digest over exact released bytes; verify at release boundary | Modified bytes must fail verification | Implemented in software; tested |
-| T6 | Replay of stale batch / evidence | Monotonic counter + persistent consumed-state ledger; job binding | Replay attempts rejected across session and restart model | Partial: in-memory counter/IDs only; reset on restart is a known limitation |
-| T7 | Cross-job reuse | `job_id` bound in signed evidence; consumer checks job | Valid batch submitted to wrong job rejected | Implemented in software; tested |
-| T8 | Host bypass / TOCTOU | Gate owns buffer access; immutable buffer or digest check at output boundary | Alternate-path and DMA/TOCTOU tests | Not implemented (controller returns a decision only) |
-| T9 | Key compromise / unavailable key | Protected storage per variant, rotation, revocation, fail-closed on error | Key-removal/corruption and rotation tests | Not implemented; HMAC demo key only |
-| T10 | Malformed / hostile input | Fail-closed parsing; reject without crashing | Negative-path unit tests | Improved: malformed signature/evidence rejected; no crash |
-| T11 | Reset during transaction | Sticky fault state; startup checks and counter recovery | Reset at each state transition | Not implemented |
-| T12 | Config / calibration mismatch | Approved config and calibration IDs in signed evidence | Change ID / stale calibration tests | Not implemented (only `policy_version` checked now) |
+| T5 | Batch substitution / modification after signing | Digest over exact released bytes; verify at release boundary | Modified bytes must fail verification | **Implemented in software v0.2; tested** in gate and in consumers (payload, evidence and signature tampering) |
+| T6 | Replay of stale batch / evidence | Monotonic counter + persistent consumed-state ledger; job binding | Replay attempts rejected across session and restart model | **Implemented in software v0.2; tested** for same gate, after restart, after reset + self-check. **Residual:** single-writer JSON ledger; host with file write access can roll back ledger + unkeyed checksum; no hardware anti-rollback |
+| T7 | Cross-job reuse | `job_id` bound in signed evidence; consumer checks job | Valid batch submitted to wrong job rejected | **Implemented in software v0.2; tested** in gate and consumers |
+| T8 | Host bypass / TOCTOU | Gate owns buffer access; immutable buffer or digest check at output boundary | Alternate-path and DMA/TOCTOU tests | **Not implemented as a boundary.** Software gate returns an immutable `bytes` copy and consumers re-verify it; no buffer ownership, DMA protection or alternate-path guarantee — Variant B/C (WP6) |
+| T9 | Key compromise / unavailable key | Protected storage per variant, rotation, revocation, fail-closed on error | Key-removal/corruption and rotation tests | **Partial:** wrong/untrusted key id and malformed keys/signatures rejected fail-closed. Key removal at runtime, rotation and revocation not implemented; private key is in process memory only |
+| T10 | Malformed / hostile input | Fail-closed parsing; reject without crashing | Negative-path unit tests | **Implemented in software v0.2:** strict CBOR/schema parsing, non-canonical encoding rejected, malformed signatures/evidence/reports reject without crashing; tested |
+| T11 | Reset during transaction | Sticky fault state; startup checks and counter recovery | Reset at each state transition | **Partial (software):** sticky `FAULT` on commit failure, internal error or audit failure; `reset()` returns to `BOOT` and requires `self_check`; `recover(token)` only from `FAULT`. No RTL or real power-loss/reset-timing model; reset between commit and release untested |
+| T12 | Config / calibration mismatch | Approved config and calibration IDs in signed evidence | Change ID / stale calibration tests | **Implemented in software v0.2; tested** with allow-lists, health-policy id and policy version. Real configuration/calibration manifests and freshness rules await lab access (WP3) |
 
-## 5. Security claims permitted at MVP stage
+## 5. Security claims permitted at software-prototype stage (protocol v0.2)
 
-- Under the demo shared key, the software controller rejects the tested modified-batch, wrong-job, replay-within-session, policy-version-mismatch, health-failure and malformed-input cases (unit tests).
-- It does **not** provide persistent replay resistance, TOCTOU protection, key protection, hardware enforcement, entropy certification, or quantum randomness.
+- On synthetic bytes with a TEST-ONLY Ed25519 key and a local single-writer ledger, the software gate and consumers reject the tested cases: modified payload, substituted health report, modified evidence, untrusted/wrong key, malformed signature/evidence/report, wrong job, wrong policy/health-policy id, unapproved configuration/calibration, health-check failure, replayed batch (same gate, after restart, after reset + self-check), reordered/reused counter, and malformed CBOR; fault injection latches `FAULT` and only the configured recovery token returns the gate to service with the ledger reloaded (unit tests, `docs/protocol/EVIDENCE_PROTOCOL_V0_2.md` §8).
+- It does **not** provide: hardware-backed replay resistance or rollback protection, TOCTOU/buffer-ownership protection, protection against a malicious or compromised host, key custody/rotation/revocation, formal verification of I1–I8, real source health/envelope checks, entropy certification, or quantum randomness. The Qiskit consumer is a seeded simulator demonstration only.

@@ -1,9 +1,14 @@
 """Basic format/operational checks for synthetic test batches.
 
 These checks are not entropy estimation and are not NIST SP 800-90B validation.
-Thresholds are deliberately labelled as demo-only.
+Thresholds are deliberately labelled as demo-only. The integer counts are
+stable inputs to the signed health-summary digest in protocol v0.2.
 """
+from __future__ import annotations
+
 from dataclasses import dataclass
+
+DEMO_HEALTH_POLICY_ID = "pea-health-demo-v1"
 
 
 @dataclass(frozen=True)
@@ -14,10 +19,16 @@ class HealthReport:
     saturation_fraction: float
     repeated_adjacent_fraction: float
     reasons: tuple[str, ...]
+    unique_count: int = 0
+    saturation_count: int = 0
+    repeated_adjacent_count: int = 0
 
 
 def assess_batch(payload: bytes) -> HealthReport:
-    reasons = []
+    if not isinstance(payload, (bytes, bytearray)):
+        raise TypeError("payload must be bytes")
+    payload = bytes(payload)
+    reasons: list[str] = []
     n = len(payload)
 
     if n < 128:
@@ -26,8 +37,10 @@ def assess_batch(payload: bytes) -> HealthReport:
     if n == 0:
         return HealthReport(False, 0, 0.0, 0.0, 0.0, tuple(reasons + ["empty_batch"]))
 
-    unique_fraction = len(set(payload)) / 256.0
-    saturation_fraction = sum(1 for b in payload if b in (0, 255)) / n
+    unique_count = len(set(payload))
+    unique_fraction = unique_count / 256.0
+    saturation_count = sum(1 for b in payload if b in (0, 255))
+    saturation_fraction = saturation_count / n
     repeated = sum(1 for i in range(1, n) if payload[i] == payload[i - 1])
     repeated_adjacent_fraction = repeated / max(1, n - 1)
 
@@ -46,4 +59,7 @@ def assess_batch(payload: bytes) -> HealthReport:
         saturation_fraction=saturation_fraction,
         repeated_adjacent_fraction=repeated_adjacent_fraction,
         reasons=tuple(reasons),
+        unique_count=unique_count,
+        saturation_count=saturation_count,
+        repeated_adjacent_count=repeated,
     )
