@@ -254,7 +254,7 @@ Do not start FPGA RTL before the software policy and data model are validated in
 | R5 | Threshold overfitting | Large calibration–held-out performance gap | Pre-registered split, session-level cross-validation, report CIs |
 | R6 | Entropy/quantum overclaim | Draft uses "QRNG"/"quantum-certified" without proof | Enforce PPES terminology and claim register in every review |
 | R7 | Anti-replay/key/TOCTOU weakness | State lost on restart; key in host; host can alter buffer | Fail-closed semantics, persistent counter, Variant B where possible, explicit residual-risk statement |
-| R8 | Data/IP/confidentiality breach | Raw lab data or keys in Git | `.gitignore`, manifests only, written data/IP terms, private repo until clearance |
+| R8 | Data/IP/confidentiality breach | Raw lab data or keys in Git | `.gitignore`, manifests only, written data/IP terms, synthetic/demo-only content; repository public since 31 Dec 2026 without lab data (D-013) |
 | R9 | Schedule overrun / single-researcher bandwidth | Gate slip > 3 weeks | Prioritise MVP, C2 + software evaluation first; drop optional extensions |
 | R10 | Non-reproducible results | Missing commit/config/dataset identifiers | Run manifests, pinned versions, CI, release snapshots |
 
@@ -276,7 +276,7 @@ Do not start FPGA RTL before the software policy and data model are validated in
 - No fabricated data, no invented performance numbers, no selective omission of failed runs, no simulation presented as physical validation.
 - Agree data access, retention, publication, authorship, confidentiality and IP terms with the host institution before collecting laboratory data; store raw lab data outside Git and record only manifests/checksums where restricted.
 - Signing keys, tokens and private lab data never enter version control; demo keys in code are explicitly non-production.
-- Patent and HSM-QCC/FONQP overlap review precedes any public novelty claim; repository remains private until IP clearance.
+- Patent and HSM-QCC/FONQP overlap review precedes any public novelty claim. The repository was made public on 31 December 2026 at the author's direction (D-013) with synthetic/demo content only; no host-lab data, credentials or unpublished third-party material are included, and no novelty claim is made until clearance.
 
 ---
 

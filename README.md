@@ -7,6 +7,8 @@ Research repository of **Jasmine Sultana** ([Jasy002](https://github.com/Jasy002
 [![CI](https://github.com/Jasy002/photonic-entropy-assurance/actions/workflows/ci.yml/badge.svg)](https://github.com/Jasy002/photonic-entropy-assurance/actions/workflows/ci.yml)
 
 > **Status (31 December 2026):** proposed work, software prototype started. Laboratory access, hardware availability, IP clearance, novelty and experimental results are **not yet confirmed**. The software in this repository is a **synthetic software-only assurance prototype** — it does not use or certify photonic/quantum randomness, and its invariants are **tested in software only, not formally proved**.
+>
+> **Visibility:** this repository is **public** since 31 December 2026 at the author's direction (decision D-013). It contains the research proposal/plan documents, synthetic software and a synthetic test vector only — no host-lab data, credentials, keys or third-party confidential material. Novelty claims remain conditional on prior-art, patent and host-lab overlap clearance.
 
 ---
 
