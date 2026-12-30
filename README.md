@@ -21,6 +21,7 @@ Research repository of **Jasmine Sultana** ([Jasy002](https://github.com/Jasy002
 | `docs/review/PROPOSAL_AND_PLAN_REVIEW.md` | Independent review of both documents, reference verification results, MVP defect findings, required revisions |
 | `docs/plan/BEST_RESEARCH_PLAN.md` | **Adopted research plan v2**: sharper claims with falsification conditions, protocol design, gated timeline, fallbacks |
 | `docs/plan/HOST_LAB_QUESTIONS.md` | Questions and outreach log for the prospective host laboratory (FONQP, IIT Kharagpur) |
+| `docs/status/IMPLEMENTATION_STATUS.md` | **What has been done so far** — delivery record for package 0.5.0: software delivered per work package, module/test inventory, verification results, decision register, commit history, gate status, claim limits and next steps |
 | `docs/protocol/EVIDENCE_PROTOCOL_V0_3.md` | **Implemented protocol v0.3 / health policy v0.3 specification (package 0.5.0)**: telemetry envelope, demonstration RCT/APT, synthetic fault generator, software key-lifecycle registry (rotation/revocation/runtime removal), hash-chained audit log, adversarial harness, restart/crash semantics, canonical CBOR, Ed25519, ledger, gate state machine, invariant/test status |
 | `docs/protocol/EVIDENCE_PROTOCOL_V0_2.md` | Historical first-increment specification (superseded by v0.3; kept as record) |
 | `docs/threat_model/THREAT_MODEL.md` | Draft threat model v0.3 (threats T1–T13, assumptions, controls, status) |
@@ -99,6 +100,8 @@ The test commands also work without installation because the test files add `src
 - `run_demo.py` / `tests/test_pipeline.py` still demonstrate the legacy HMAC/in-memory MVP and should not be cited as protocol v0.3 properties.
 
 ## Twelve-month execution at a glance
+
+For the consolidated record of what has been built, tested and verified so far — per work package, with exact commands, results, decision IDs, gate status and open items — see **`docs/status/IMPLEMENTATION_STATUS.md`**.
 
 Read `docs/plan/BEST_RESEARCH_PLAN.md` for the full plan. Summary: **WP0-WP8** across a gated 12-month track (M.Tech / first paper) with a software-only synthetic fallback if host-lab access or FPGA hardware is not confirmed by the Month-2 gate; an optional 18-24-month doctoral extension covers full physical validation and hardware evaluation. Current software status: WP3/WP4/WP5 **partial** (health envelope and synthetic fault scaffold, protocol and gate software paths, adversarial report and restart/crash semantics, software key lifecycle (rotation/revocation/runtime removal) and hash-chained audit implemented; calibration on real telemetry, protected key custody, external audit anchoring, hardware gate, formal proofs, pre-registration freeze and physical experiments outstanding).
 

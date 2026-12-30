@@ -2,6 +2,7 @@
 
 | Order | Document | What it answers |
 |---|---|---|
+| – | `status/IMPLEMENTATION_STATUS.md` | **What has been done so far** (package 0.5.0 delivery record): WP status, module/test inventory, verification results, decisions D-001…D-017, commit history, gates, limits, next steps |
 | 1 | `review/PROPOSAL_AND_PLAN_REVIEW.md` | Is the proposal/roadmap sound? What was verified? What must change? |
 | 2 | `plan/BEST_RESEARCH_PLAN.md` | What is the adopted plan (v2)? Claims, hypotheses, architecture, timeline, gates, risks |
 | 3 | `plan/HOST_LAB_QUESTIONS.md` | What must be asked/confirmed with FONQP IIT Kharagpur and logged |
