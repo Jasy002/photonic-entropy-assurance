@@ -21,6 +21,7 @@ from pea.consumer import MockVerifiedConsumer, QiskitWorkflowConsumer
 from pea.faults import generate_case, normal_telemetry
 from pea.gate import ReleaseGate
 from pea.health_policy import assess_health
+from pea.keyring import KeyRegistry
 from pea.keys import Signer, Verifier
 from pea.ledger import FreshnessLedger
 from pea.protocol import EvidenceContext, build_evidence_record, sign_record
@@ -43,7 +44,7 @@ def _context() -> EvidenceContext:
     )
 
 
-def _gate(verifier: Verifier, ledger: FreshnessLedger, audit_path: Path) -> ReleaseGate:
+def _gate(verifier: Verifier | KeyRegistry, ledger: FreshnessLedger, audit_path: Path) -> ReleaseGate:
     return ReleaseGate(
         verifier,
         ledger,
@@ -75,25 +76,28 @@ def _assess(batch, telemetry, context: EvidenceContext):
 
 
 def main() -> None:
-    print("=== Photonic Entropy Assurance: evidence protocol v0.3 (software demo) ===")
+    print("=== Photonic Entropy Assurance: evidence protocol v0.3 + key lifecycle/audit (software demo) ===")
     print("NOTICE: synthetic test bytes and synthetic telemetry only; no photonic source, no entropy certification.")
+    print("NOTICE: software-only key lifecycle and unkeyed audit hash chain; not a hardware root of trust.")
     with tempfile.TemporaryDirectory(prefix="pea-protocol-demo-") as tmp:
         ledger_path = Path(tmp) / "ledger.json"
         audit_path = Path(tmp) / "audit.jsonl"
+        keys_path = Path(tmp) / "keyring.json"
         signer = Signer.generate()
-        verifier = signer.verifier()
+        registry = KeyRegistry(keys_path)
+        registry.register_active(signer.verifier())
         context = _context()
-        print(f"[setup] Ed25519 key_id={signer.key_id} (ephemeral demo key; ledger/audit in temp dir)")
+        print(f"[setup] Ed25519 key_id={signer.key_id} (ephemeral demo key; ledger/keyring/audit in temp dir)")
 
-        gate = _gate(verifier, FreshnessLedger(ledger_path), audit_path)
+        gate = _gate(registry, FreshnessLedger(ledger_path), audit_path)
         print(f"[setup] self_check={gate.self_check()} state={gate.state.value}")
         try:
             from qiskit import QuantumCircuit  # noqa: F401
 
-            consumer = QiskitWorkflowConsumer(verifier, POLICY)
+            consumer = QiskitWorkflowConsumer(registry, POLICY)
         except ImportError:
-            consumer = MockVerifiedConsumer(verifier, POLICY)
-        print(f"[setup] consumer={consumer.consumer_name}")
+            consumer = MockVerifiedConsumer(registry, POLICY)
+        print(f"[setup] consumer={consumer.consumer_name} (shares the gate's key registry)")
 
         source = SyntheticSource(seed=20261231)
 
@@ -129,8 +133,8 @@ def main() -> None:
         # [3] Replay on the same gate -> persistent ledger already consumed counter 1.
         _show("\n[3] Replay (same gate)", gate.authorize(b1, h1, e1, s1, "qjob-001"))
 
-        # [4] Replay after gate restart using the same ledger file.
-        gate2 = _gate(verifier, FreshnessLedger(ledger_path), audit_path)
+        # [4] Replay after gate restart using the same ledger and key registry files.
+        gate2 = _gate(KeyRegistry(keys_path), FreshnessLedger(ledger_path), audit_path)
         print(f"\n[4] Gate restart: self_check={gate2.self_check()} last_counter={gate2.last_counter}")
         _show("[4] Replay (after restart)", gate2.authorize(b1, h1, e1, s1, "qjob-001"))
 
@@ -149,7 +153,9 @@ def main() -> None:
         # [7] Corrupt ledger at boot -> sticky FAULT; authorised recovery after repair.
         saved = ledger_path.read_bytes()
         ledger_path.write_text("{corrupt", encoding="utf-8")
-        gate3 = _gate(verifier, FreshnessLedger(ledger_path, load_on_init=False), audit_path)
+        # gate3 shares the setup registry object with the consumer, so key lifecycle
+        # changes made below are visible to both at runtime.
+        gate3 = _gate(registry, FreshnessLedger(ledger_path, load_on_init=False), audit_path)
         print(f"\n[7] Corrupt ledger at boot: self_check={gate3.self_check()} state={gate3.state.value}")
         _show("[7] Request while faulted", gate3.authorize(b2, h2, e2, s2, "qjob-002"))
         ledger_path.write_bytes(saved)
@@ -196,8 +202,71 @@ def main() -> None:
         _show("[9] Faulted batch at gate", gate3.authorize(fault2_batch, h_fault2, e_fault2, s_fault2, fault2_batch.job_id))
         print(f"[9] last_counter unchanged after denial: {gate3.last_counter}")
 
-        events = AuditLogger(audit_path).read_events()
-        print(f"\n[audit] {len(events)} audit events recorded during demo (temporary JSONL deleted on exit)")
+        # [10] Key lifecycle: rotate to a new active key, accept a retired-key bundle,
+        # revoke the retired key, remove the active key at runtime, then rotate again.
+        signer_b = Signer.generate()
+        signer_c = Signer.generate()
+        print("\n[10] Key lifecycle (software registry shared by gate and consumer)")
+        print(f"[10] rotate_to={signer_b.key_id}: ok={gate3.rotate_key(signer_b.verifier())} "
+              f"active={gate3.key_registry.active_key_id} trusted={list(gate3.key_registry.trusted_key_ids)}")
+
+        b_ret = source.acquire("qjob-003", 2048)
+        h_ret = _assess(b_ret, _normal_telemetry(b_ret, "batch-retired"), context)
+        e_ret = build_evidence_record(b_ret, h_ret, counter=3, context=context, key_id=signer.key_id)
+        s_ret = sign_record(e_ret, signer)
+        d_ret = gate3.authorize(b_ret, h_ret, e_ret, s_ret, "qjob-003")
+        _show("[10] Retired-key bundle after rotation", d_ret)
+        if d_ret.accepted:
+            result = consumer.submit(d_ret.release, expected_job_id="qjob-003")
+            print(f"[10] Consumer before revocation: status={result.get('status')} reasons={result.get('reasons')}")
+
+        print(f"[10] revoke retired key {signer.key_id}: ok={gate3.revoke_key(signer.key_id)}")
+        if d_ret.accepted:
+            result = consumer.submit(d_ret.release, expected_job_id="qjob-003")
+            print(f"[10] Consumer after revocation (same release object): status={result.get('status')} "
+                  f"reasons={result.get('reasons')}")
+        b_old = source.acquire("qjob-004", 2048)
+        h_old = _assess(b_old, _normal_telemetry(b_old, "batch-old-denied"), context)
+        e_old = build_evidence_record(b_old, h_old, counter=4, context=context, key_id=signer.key_id)
+        s_old = sign_record(e_old, signer)
+        _show("[10] Revoked-key bundle at gate", gate3.authorize(b_old, h_old, e_old, s_old, "qjob-004"))
+        print(f"[10] last_counter after revoked-key denial (unchanged): {gate3.last_counter}")
+
+        e_new = build_evidence_record(b_old, h_old, counter=4, context=context, key_id=signer_b.key_id)
+        s_new = sign_record(e_new, signer_b)
+        d_new = gate3.authorize(b_old, h_old, e_new, s_new, "qjob-004")
+        _show("[10] New-active-key bundle", d_new)
+        if d_new.accepted:
+            result = consumer.submit(d_new.release, expected_job_id="qjob-004")
+            print(f"[10] Consumer for new active key: status={result.get('status')} reasons={result.get('reasons')}")
+
+        print(f"[10] remove active key {signer_b.key_id} at runtime: ok={gate3.remove_key(signer_b.key_id)}")
+        b_rem = source.acquire("qjob-005", 2048)
+        h_rem = _assess(b_rem, _normal_telemetry(b_rem, "batch-removed"), context)
+        e_rem = build_evidence_record(b_rem, h_rem, counter=5, context=context, key_id=signer_b.key_id)
+        s_rem = sign_record(e_rem, signer_b)
+        _show("[10] Removed-key bundle at gate", gate3.authorize(b_rem, h_rem, e_rem, s_rem, "qjob-005"))
+        print(f"[10] last_counter after removed-key denial (unchanged): {gate3.last_counter}")
+
+        print(f"[10] rotate_to={signer_c.key_id}: ok={gate3.rotate_key(signer_c.verifier())} "
+              f"active={gate3.key_registry.active_key_id} trusted={list(gate3.key_registry.trusted_key_ids)}")
+        e_c = build_evidence_record(b_rem, h_rem, counter=5, context=context, key_id=signer_c.key_id)
+        s_c = sign_record(e_c, signer_c)
+        d_c = gate3.authorize(b_rem, h_rem, e_c, s_c, "qjob-005")
+        _show("[10] Replacement-key bundle", d_c)
+        if d_c.accepted:
+            result = consumer.submit(d_c.release, expected_job_id="qjob-005")
+            print(f"[10] Consumer for replacement key: status={result.get('status')} reasons={result.get('reasons')}")
+
+        logger = AuditLogger(audit_path)
+        count, head = logger.verify()
+        events = logger.read_events()
+        names = [event["event"] for event in events]
+        key_events = [name for name in names if name.startswith("key_")]
+        print(f"\n[audit] {count} chained audit events verified; head={head[:16]}... "
+              f"key_events={key_events}")
+        print("[audit] chain is unkeyed SHA-256 (software tamper-evidence only, no external anchor); "
+              "temporary JSONL deleted on exit")
 
 
 if __name__ == "__main__":

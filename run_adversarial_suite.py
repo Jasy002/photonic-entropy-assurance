@@ -36,7 +36,8 @@ def render_markdown(report: SuiteReport, *, command: str | None = None) -> str:
         "# Adversarial Test Report (software prototype, synthetic data)",
         "",
         "**Scope.** Software-only adversarial evaluation of the release gate and verified consumers on "
-        "deterministic synthetic bytes with TEST-ONLY Ed25519 keys and a local single-writer JSON ledger. "
+        "deterministic synthetic bytes with TEST-ONLY Ed25519 keys, a local single-writer JSON ledger, a file-backed "
+        "software key registry and a hash-chained audit log. "
         "It is not a formal proof, not a hardware root-of-trust result and not a physical experiment. "
         "The consumer is stateless by design in this prototype, so replay resistance applies to "
         "gate-mediated delivery, not to direct re-submission of a captured `ApprovedRelease` object.",
@@ -91,7 +92,11 @@ def render_markdown(report: SuiteReport, *, command: str | None = None) -> str:
             "- No hardware root of trust, protected non-volatile anti-rollback storage, TOCTOU-safe buffer "
             "ownership or malicious-host resistance. The software gate trusts its host process; an adversary "
             "that can rewrite the ledger JSON and its unkeyed checksum can roll it back.",
-            "- No key rotation/revocation, runtime key removal or audit tamper-evidence.",
+            "- Key rotation/revocation/removal and audit hash chaining are exercised only in the local software registry "
+            "and audit file with a trusted host. The key registry's unkeyed checksum and the unkeyed audit hash chain "
+            "can be rewritten by an adversary with file-write access; truncation of the audit tail is only detectable "
+            "with an externally anchored head. There is no protected key storage, hardware-backed revocation, signed "
+            "checkpoint or malicious-host resistance.",
             "- No photonic source, entropy assessment, physical fault injection or held-out evaluation. "
             "Restart semantics under simulated process crashes are defined and tested in "
             "`docs/protocol/EVIDENCE_PROTOCOL_V0_3.md`; they are not a hardware power-loss guarantee.",

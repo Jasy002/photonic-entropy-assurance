@@ -1,6 +1,6 @@
 # Adversarial Test Report (software prototype, synthetic data)
 
-**Scope.** Software-only adversarial evaluation of the release gate and verified consumers on deterministic synthetic bytes with TEST-ONLY Ed25519 keys and a local single-writer JSON ledger. It is not a formal proof, not a hardware root-of-trust result and not a physical experiment. The consumer is stateless by design in this prototype, so replay resistance applies to gate-mediated delivery, not to direct re-submission of a captured `ApprovedRelease` object.
+**Scope.** Software-only adversarial evaluation of the release gate and verified consumers on deterministic synthetic bytes with TEST-ONLY Ed25519 keys, a local single-writer JSON ledger, a file-backed software key registry and a hash-chained audit log. It is not a formal proof, not a hardware root-of-trust result and not a physical experiment. The consumer is stateless by design in this prototype, so replay resistance applies to gate-mediated delivery, not to direct re-submission of a captured `ApprovedRelease` object.
 
 **Reproduce.**
 
@@ -11,15 +11,15 @@ python run_adversarial_suite.py --repetitions 100 --seed 20261231 --json experim
 
 | Run field | Value |
 |---|---|
-| Package version | `0.4.0` |
+| Package version | `0.5.0` |
 | Python | 3.15.2 |
 | Seed | `20261231` |
 | Repetitions per scenario | 100 |
-| Scenarios | 27 |
-| Total trials | 2700 |
-| Blocked (attack denied and stated invariant held) | 2700 |
+| Scenarios | 33 |
+| Total trials | 3300 |
+| Blocked (attack denied and stated invariant held) | 3300 |
 | Overall rejection rate | 1.000 |
-| 95% one-sided Clopper-Pearson lower bound | 0.9989 |
+| 95% one-sided Clopper-Pearson lower bound | 0.9991 |
 | All scenarios passed | yes |
 
 ## Results
@@ -52,6 +52,12 @@ Each trial uses a fresh synthetic batch, fresh temporary ledger/gate and the dec
 | `E12_unapproved_configuration_evidence` | E12, E6 | 100 | 100 | 1.000 | 0.9705 | `configuration_not_approved` |
 | `E12_unapproved_calibration_evidence` | E12, E6 | 100 | 100 | 1.000 | 0.9705 | `calibration_not_approved` |
 | `E12_policy_version_mismatch` | E12, E6 | 100 | 100 | 1.000 | 0.9705 | `policy_version_mismatch` |
+| `E12_revoked_active_key_denied` | E12 | 100 | 100 | 1.000 | 0.9705 | `key_revoked` |
+| `E12_removed_key_unavailable` | E12 | 100 | 100 | 1.000 | 0.9705 | `key_unavailable` |
+| `E12_retired_key_still_verifies_after_rotation` | E12 | 100 | 100 | 1.000 | 0.9705 | `replayed_batch_id`, `replayed_evidence_id`, `stale_or_replayed_counter` |
+| `E12_revoked_retired_key_denied` | E12 | 100 | 100 | 1.000 | 0.9705 | `key_revoked` |
+| `E12_consumer_rejects_revoked_key` | E12 | 100 | 100 | 1.000 | 0.9705 | `key_revoked` |
+| `E11_tampered_audit_faults_gate` | E11, E12 | 100 | 100 | 1.000 | 0.9705 | `audit_integrity_failure` |
 | `E8_consumer_rejects_tampered_release` | E8, E12 | 100 | 100 | 1.000 | 0.9705 | `payload_digest_mismatch` |
 | `E9_consumer_rejects_wrong_job` | E9 | 100 | 100 | 1.000 | 0.9705 | `job_id_mismatch` |
 | `E12_consumer_rejects_non_release_objects` | E12 | 100 | 100 | 1.000 | 0.9705 | `invalid_release_object` |
@@ -84,6 +90,12 @@ Each trial uses a fresh synthetic batch, fresh temporary ledger/gate and the dec
 | `E12_unapproved_configuration_evidence` | E12, E6 | Signed evidence naming an unapproved configuration | Denied with configuration_not_approved; no state consumed |
 | `E12_unapproved_calibration_evidence` | E12, E6 | Signed evidence naming an unapproved calibration | Denied with calibration_not_approved; no state consumed |
 | `E12_policy_version_mismatch` | E12, E6 | Signed evidence with a different policy_version | Denied with policy_version_mismatch; no state consumed |
+| `E12_revoked_active_key_denied` | E12 | Revoke the active signing key at runtime, then submit its fresh bundle | Denied as key_revoked without consuming freshness state; a rotated new key is accepted |
+| `E12_removed_key_unavailable` | E12 | Remove the active key at runtime, then submit its fresh bundle | Denied as key_unavailable without consuming freshness state; a rotated new key is accepted |
+| `E12_retired_key_still_verifies_after_rotation` | E12 | Rotate to a new active key, accept an in-flight bundle from the retired key and one from the new key, then replay the retired-key bundle | Both fresh bundles accepted; replay denied; counter reflects both |
+| `E12_revoked_retired_key_denied` | E12 | Rotate, revoke the retired key, then submit its in-flight bundle | Denied as key_revoked; new active key remains accepted; no state consumed |
+| `E12_consumer_rejects_revoked_key` | E12 | Accept a release, revoke the signing key in the shared registry, then submit to the consumer | Consumer returns REJECTED with key_revoked |
+| `E11_tampered_audit_faults_gate` | E11, E12 | Edit a recorded audit event, boot a fresh gate over the tampered chain, and attempt recovery before repairing the file | Self-check faults with audit_integrity_failure; recovery refused while tampered; after repair recovery succeeds and a fresh bundle is accepted |
 | `E8_consumer_rejects_tampered_release` | E8, E12 | Submit an ApprovedRelease with a modified payload to the consumer | Consumer returns REJECTED with payload_digest_mismatch |
 | `E9_consumer_rejects_wrong_job` | E9 | Submit a valid release to the consumer for another job | Consumer returns REJECTED with job_id_mismatch |
 | `E12_consumer_rejects_non_release_objects` | E12 | Submit None/dict/bytes/str to the consumer | Consumer returns REJECTED with invalid_release_object |
@@ -92,7 +104,7 @@ Each trial uses a fresh synthetic batch, fresh temporary ledger/gate and the dec
 
 - No formal verification: machine-checked properties (SymbiYosys/SMT on RTL) remain WP6 and must be reported separately from these tests.
 - No hardware root of trust, protected non-volatile anti-rollback storage, TOCTOU-safe buffer ownership or malicious-host resistance. The software gate trusts its host process; an adversary that can rewrite the ledger JSON and its unkeyed checksum can roll it back.
-- No key rotation/revocation, runtime key removal or audit tamper-evidence.
+- Key rotation/revocation/removal and audit hash chaining are exercised only in the local software registry and audit file with a trusted host. The key registry's unkeyed checksum and the unkeyed audit hash chain can be rewritten by an adversary with file-write access; truncation of the audit tail is only detectable with an externally anchored head. There is no protected key storage, hardware-backed revocation, signed checkpoint or malicious-host resistance.
 - No photonic source, entropy assessment, physical fault injection or held-out evaluation. Restart semantics under simulated process crashes are defined and tested in `docs/protocol/EVIDENCE_PROTOCOL_V0_3.md`; they are not a hardware power-loss guarantee.
 - The 100% rejection counts are finite seeded software trials; the lower bound is a statistical summary of those trials, not a proof about arbitrary implementations or adversaries.
 

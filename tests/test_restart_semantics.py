@@ -192,6 +192,34 @@ class RestartSemanticsTests(unittest.TestCase):
         next_bundle = self._bundle(2)
         self.assertTrue(restarted.authorize(*next_bundle, expected_job_id="job-A").accepted)
 
+    def test_partial_audit_line_on_restart_faults_until_audit_repaired(self):
+        gate = self._started_gate()
+        first = self._bundle(1)
+        self.assertTrue(gate.authorize(*first, expected_job_id="job-A").accepted)
+        good_audit = self.audit_path.read_bytes()
+
+        # Model a process dying midway through the JSONL audit append: the ledger
+        # has committed counter 1, but the audit chain ends in a partial record.
+        self.audit_path.write_bytes(good_audit + b'{"event":"released","seq":')
+        boot = self._new_gate(load_on_init=False)
+        self.assertFalse(boot.self_check())
+        self.assertEqual(boot.state, GateState.FAULT)
+        self.assertFalse(boot.recover(RECOVERY_TOKEN))  # audit chain still broken
+        self.assertEqual(boot.state, GateState.FAULT)
+        self.assertEqual(boot.last_counter, 0)  # ledger not yet reloaded
+
+        # Repair means restoring the valid audit prefix (the missing released
+        # record is not reconstructed); freshness still comes from the ledger.
+        self.audit_path.write_bytes(good_audit)
+        self.assertTrue(boot.recover(RECOVERY_TOKEN))
+        self.assertEqual(boot.last_counter, 1)
+        replay = boot.authorize(*first, expected_job_id="job-A")
+        self.assertFalse(replay.accepted)
+        self.assertIn("replayed_batch_id", replay.reasons)
+        second = self._bundle(2)
+        self.assertTrue(boot.authorize(*second, expected_job_id="job-A").accepted)
+        self.assertEqual(boot.last_counter, 2)
+
     # --------------------------------------------- handled write failure (OSError)
 
     def test_ledger_write_oserror_faults_gate_cleans_temp_and_recovers_on_old_ledger(self):

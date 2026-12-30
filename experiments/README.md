@@ -2,7 +2,7 @@
 
 - `protocols/EXPERIMENT_MATRIX.md` — fault matrix E0–E12, ablation list, coverage status.
 - `protocols/STATISTICAL_ANALYSIS_PLAN.md` — pre-registration draft (freeze before held-out data).
-- `reports/ADVERSARIAL_TEST_REPORT.md` — generated software-only adversarial evaluation report (27 scenarios x 100 trials, seed 20261231, synthetic data and TEST-ONLY keys). Companion JSON: `reports/adversarial_suite_seed20261231.json`. Regenerate with `python run_adversarial_suite.py --repetitions 100 --seed 20261231 --json experiments/reports/adversarial_suite_seed20261231.json --markdown experiments/reports/ADVERSARIAL_TEST_REPORT.md`.
+- `reports/ADVERSARIAL_TEST_REPORT.md` — generated software-only adversarial evaluation report (33 scenarios x 100 trials, seed 20261231, synthetic data, TEST-ONLY keys, local software key registry and audit file). Companion JSON: `reports/adversarial_suite_seed20261231.json`. Regenerate with `python run_adversarial_suite.py --repetitions 100 --seed 20261231 --json experiments/reports/adversarial_suite_seed20261231.json --markdown experiments/reports/ADVERSARIAL_TEST_REPORT.md`.
 - `run_manifests/RUN_MANIFEST_TEMPLATE.md` — required fields per experiment run.
 - `logs/` — local experiment logs (git-ignored except `.gitkeep`); publish only approved, non-sensitive logs via a release snapshot.
 

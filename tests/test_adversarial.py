@@ -27,8 +27,8 @@ class AdversarialSuiteTests(unittest.TestCase):
     def test_every_declared_scenario_passes_all_trials(self):
         report = self.report
         self.assertEqual(len(report.scenarios), len(SCENARIOS))
-        self.assertEqual(len(report.scenarios), 27)
-        self.assertEqual(report.total_trials, 27 * 5)
+        self.assertEqual(len(report.scenarios), 33)
+        self.assertEqual(report.total_trials, 33 * 5)
         self.assertEqual(report.total_blocked, report.total_trials)
         self.assertTrue(report.all_passed)
         self.assertEqual(report.overall_rejection_rate, 1.0)
@@ -74,6 +74,12 @@ class AdversarialSuiteTests(unittest.TestCase):
             "E12_malformed_batch_inputs": {"malformed_batch_or_job"},
             "E12_unapproved_configuration_evidence": {"configuration_not_approved"},
             "E12_policy_version_mismatch": {"policy_version_mismatch"},
+            "E12_revoked_active_key_denied": {"key_revoked"},
+            "E12_removed_key_unavailable": {"key_unavailable"},
+            "E12_retired_key_still_verifies_after_rotation": {"stale_or_replayed_counter", "replayed_batch_id"},
+            "E12_revoked_retired_key_denied": {"key_revoked"},
+            "E12_consumer_rejects_revoked_key": {"key_revoked"},
+            "E11_tampered_audit_faults_gate": {"audit_integrity_failure"},
             "E12_consumer_rejects_non_release_objects": {"invalid_release_object"},
         }
         for scenario_id, required in expectations.items():
@@ -85,7 +91,7 @@ class AdversarialSuiteTests(unittest.TestCase):
         self.assertEqual(payload["repetitions"], 5)
         self.assertEqual(payload["seed"], 20261231)
         self.assertIn("not a formal proof", payload["scope"])
-        self.assertEqual(len(payload["scenarios"]), 27)
+        self.assertEqual(len(payload["scenarios"]), 33)
         table = self.report.markdown_table()
         self.assertTrue(table.startswith("| Scenario | Exp. |"))
         for spec in SCENARIOS:

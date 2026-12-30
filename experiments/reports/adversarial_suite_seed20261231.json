@@ -1,11 +1,11 @@
 {
   "command": "python run_adversarial_suite.py --repetitions 100 --seed 20261231 --json experiments\\reports\\adversarial_suite_seed20261231.json --markdown experiments\\reports\\ADVERSARIAL_TEST_REPORT.md",
-  "package_version": "0.4.0",
+  "package_version": "0.5.0",
   "python_version": "3.15.2",
   "result": {
     "all_passed": true,
     "confidence": 0.95,
-    "overall_lower_bound_95": 0.9988910848296608,
+    "overall_lower_bound_95": 0.9990926142649845,
     "overall_rejection_rate": 1.0,
     "repetitions": 100,
     "scenarios": [
@@ -416,6 +416,105 @@
       },
       {
         "blocked": 100,
+        "description": "Revoke the active signing key at runtime, then submit its fresh bundle",
+        "experiment_ids": [
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Denied as key_revoked without consuming freshness state; a rotated new key is accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "key_revoked"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_revoked_active_key_denied",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Remove the active key at runtime, then submit its fresh bundle",
+        "experiment_ids": [
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Denied as key_unavailable without consuming freshness state; a rotated new key is accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "key_unavailable"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_removed_key_unavailable",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Rotate to a new active key, accept an in-flight bundle from the retired key and one from the new key, then replay the retired-key bundle",
+        "experiment_ids": [
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Both fresh bundles accepted; replay denied; counter reflects both",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "replayed_batch_id",
+          "replayed_evidence_id",
+          "stale_or_replayed_counter"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_retired_key_still_verifies_after_rotation",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Rotate, revoke the retired key, then submit its in-flight bundle",
+        "experiment_ids": [
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Denied as key_revoked; new active key remains accepted; no state consumed",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "key_revoked"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_revoked_retired_key_denied",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Accept a release, revoke the signing key in the shared registry, then submit to the consumer",
+        "experiment_ids": [
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Consumer returns REJECTED with key_revoked",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "key_revoked"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E12_consumer_rejects_revoked_key",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Edit a recorded audit event, boot a fresh gate over the tampered chain, and attempt recovery before repairing the file",
+        "experiment_ids": [
+          "E11",
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Self-check faults with audit_integrity_failure; recovery refused while tampered; after repair recovery succeeds and a fresh bundle is accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "audit_integrity_failure"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E11_tampered_audit_faults_gate",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
         "description": "Submit an ApprovedRelease with a modified payload to the consumer",
         "experiment_ids": [
           "E8",
@@ -466,8 +565,8 @@
     ],
     "scope": "software-only adversarial evaluation on synthetic data; not a formal proof or hardware result",
     "seed": 20261231,
-    "total_blocked": 2700,
-    "total_trials": 2700
+    "total_blocked": 3300,
+    "total_trials": 3300
   },
   "schema": "pea-adversarial-report/0.1"
 }

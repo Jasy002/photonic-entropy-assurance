@@ -11,8 +11,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 
+from .keyring import KeyRegistry
 from .keys import Verifier
-from .protocol import HEALTH_POLICY_ID, EvidenceRecord, verify_record
+from .protocol import HEALTH_POLICY_ID, EvidenceRecord, signing_message
 
 
 class MockQuantumWorkflowConsumer:
@@ -34,17 +35,20 @@ class VerifiedWorkflowConsumer:
 
     def __init__(
         self,
-        verifier: Verifier,
+        verifier: Verifier | KeyRegistry,
         approved_policy_version: str,
         approved_health_policy_id: str = HEALTH_POLICY_ID,
     ):
-        if not isinstance(verifier, Verifier):
-            raise TypeError("verifier must be a Verifier")
+        if isinstance(verifier, Verifier):
+            self._keys = KeyRegistry.from_verifier(verifier)
+        elif isinstance(verifier, KeyRegistry):
+            self._keys = verifier
+        else:
+            raise TypeError("verifier must be a Verifier or KeyRegistry")
         if not isinstance(approved_policy_version, str) or not approved_policy_version:
             raise ValueError("approved_policy_version must be a non-empty string")
         if not isinstance(approved_health_policy_id, str) or not approved_health_policy_id:
             raise ValueError("approved_health_policy_id must be a non-empty string")
-        self._verifier = verifier
         self._approved_policy_version = approved_policy_version
         self._approved_health_policy_id = approved_health_policy_id
 
@@ -66,8 +70,14 @@ class VerifiedWorkflowConsumer:
                 reasons.append("payload_digest_mismatch")
             if len(payload) != evidence.sample_count:
                 reasons.append("sample_count_mismatch")
-        if not verify_record(evidence, release.signature, self._verifier):
-            reasons.append("invalid_evidence_authentication")
+        try:
+            authenticated, key_reason = self._keys.authenticate(
+                evidence.key_id, signing_message(evidence), release.signature
+            )
+        except Exception:
+            authenticated, key_reason = False, "invalid_evidence_authentication"
+        if not authenticated:
+            reasons.append(key_reason or "invalid_evidence_authentication")
         if evidence.policy_version != self._approved_policy_version:
             reasons.append("policy_version_mismatch")
         if evidence.health.policy_id != self._approved_health_policy_id:
@@ -118,7 +128,7 @@ class QiskitWorkflowConsumer(VerifiedWorkflowConsumer):
 
     def __init__(
         self,
-        verifier: Verifier,
+        verifier: Verifier | KeyRegistry,
         approved_policy_version: str,
         approved_health_policy_id: str = HEALTH_POLICY_ID,
         *,

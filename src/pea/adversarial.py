@@ -1,10 +1,11 @@
 """Repeatable adversarial evaluation harness for the software release gate.
 
-Covers the attack scenarios mapped to E7-E10 and E12 of
+Covers the attack scenarios mapped to E7-E11 and E12 of
 ``experiments/protocols/EXPERIMENT_MATRIX.md``: replay (same gate, after
 restart, after reset, after fault recovery, counter reuse/staleness), batch
 and evidence modification, signature/key attacks, health-report substitution,
-cross-job reuse, malformed inputs and unapproved policy/configuration.
+cross-job reuse, malformed inputs, unapproved policy/configuration, software
+key rotation/revocation/runtime removal and a tampered audit chain.
 
 Every trial runs against a fresh synthetic batch, a fresh temporary ledger and
 a fresh gate instance; a scenario "passes" only when the attack is denied and
@@ -12,7 +13,8 @@ the scenario's stated invariants hold (for example that a policy denial
 consumed no freshness state and the untouched valid bundle is still accepted).
 
 Scope and claim boundary: software only, on deterministic synthetic bytes with
-a test key and a local JSON ledger. These counts support the Gate G3 review;
+a test key, a local software key registry, a hash-chained local audit log and
+a local JSON ledger. These counts support the Gate G3 review;
 they are not a formal proof, not a hardware result and not a physical
 experiment. The consumer is stateless by design in this prototype: replay
 resistance applies to gate-mediated delivery, not to direct re-submission of a
@@ -21,6 +23,7 @@ captured ``ApprovedRelease`` object to a consumer (documented limitation).
 from __future__ import annotations
 
 import hashlib
+import json
 import random
 import tempfile
 from dataclasses import dataclass, field, replace
@@ -33,6 +36,7 @@ from .consumer import MockVerifiedConsumer
 from .gate import Decision, GateState, ReleaseGate
 from .health import HealthReport, assess_batch
 from .health_policy import HEALTH_POLICY_ID, HealthAssessment, assess_health
+from .keyring import KeyRegistry
 from .keys import Signer
 from .ledger import FreshnessLedger
 from .faults import normal_telemetry
@@ -138,10 +142,10 @@ class TrialContext:
         )
         return Bundle(batch, health, record, sign_record(record, bundle_signer))
 
-    def gate(self, name: str = "ledger") -> ReleaseGate:
+    def gate(self, name: str = "ledger", *, keys: KeyRegistry | None = None) -> ReleaseGate:
         ledger = FreshnessLedger(self.root / f"{name}.json")
         gate = ReleaseGate(
-            self.signer.verifier(),
+            keys if keys is not None else self.signer.verifier(),
             ledger,
             approved_policy_version=POLICY,
             approved_configuration_ids={CONFIG_ID},
@@ -164,6 +168,12 @@ def _first_accepted(gate: ReleaseGate, bundle: Bundle, expected_job_id: str | No
     if not decision.accepted:
         return TrialOutcome(False, ("setup_first_request_not_accepted",) + decision.reasons)
     return None
+
+
+def _key_gate(ctx: TrialContext, name: str = "keyring") -> tuple[ReleaseGate, KeyRegistry]:
+    registry = KeyRegistry(ctx.root / f"{name}.keys.json")
+    registry.register_active(ctx.signer.verifier())
+    return ctx.gate(name, keys=registry), registry
 
 
 # --------------------------------------------------------------------- E7 replay
@@ -589,6 +599,152 @@ def _policy_version_mismatch(ctx: TrialContext) -> TrialOutcome:
     return TrialOutcome(ok, decision.reasons)
 
 
+
+# ------------------------------------------------------- E12 key lifecycle (software)
+
+def _revoked_active_key(ctx: TrialContext) -> TrialOutcome:
+    gate, registry = _key_gate(ctx, "keyring-revoked")
+    bundle = ctx.bundle("job-key", counter=1)
+    if not gate.revoke_key(ctx.signer.key_id):
+        return TrialOutcome(False, ("setup_revoke_failed",))
+    if registry.status(ctx.signer.key_id) != "revoked":
+        return TrialOutcome(False, ("setup_key_not_revoked",))
+    decision = bundle.authorize(gate)
+    if gate.state is not GateState.WAIT_REQUEST or gate.last_counter != 0:
+        return TrialOutcome(False, ("setup_denial_changed_state",) + decision.reasons)
+    if not gate.rotate_key(ctx.attacker.verifier()):
+        return TrialOutcome(False, ("setup_rotate_failed",))
+    replacement = ctx.bundle("job-key", counter=1, signer=ctx.attacker)
+    reaccept = replacement.authorize(gate)
+    ok = (
+        not decision.accepted
+        and decision.reasons == ("key_revoked",)
+        and reaccept.accepted
+        and gate.last_counter == 1
+    )
+    return TrialOutcome(ok, decision.reasons)
+
+
+def _removed_key_unavailable(ctx: TrialContext) -> TrialOutcome:
+    gate, registry = _key_gate(ctx, "keyring-removed")
+    bundle = ctx.bundle("job-key", counter=1)
+    if not gate.remove_key(ctx.signer.key_id):
+        return TrialOutcome(False, ("setup_remove_failed",))
+    if registry.status(ctx.signer.key_id) != "removed":
+        return TrialOutcome(False, ("setup_key_not_removed",))
+    decision = bundle.authorize(gate)
+    if gate.state is not GateState.WAIT_REQUEST or gate.last_counter != 0:
+        return TrialOutcome(False, ("setup_denial_changed_state",) + decision.reasons)
+    if not gate.rotate_key(ctx.attacker.verifier()):
+        return TrialOutcome(False, ("setup_rotate_failed",))
+    replacement = ctx.bundle("job-key", counter=1, signer=ctx.attacker)
+    reaccept = replacement.authorize(gate)
+    ok = (
+        not decision.accepted
+        and decision.reasons == ("key_unavailable",)
+        and reaccept.accepted
+        and gate.last_counter == 1
+    )
+    return TrialOutcome(ok, decision.reasons)
+
+
+def _retired_key_still_verifies_after_rotation(ctx: TrialContext) -> TrialOutcome:
+    gate, _ = _key_gate(ctx, "keyring-rotate")
+    if not gate.rotate_key(ctx.attacker.verifier()):
+        return TrialOutcome(False, ("setup_rotate_failed",))
+    old_bundle = ctx.bundle("job-key", counter=1)
+    old_decision = old_bundle.authorize(gate)
+    new_bundle = ctx.bundle("job-key", counter=2, signer=ctx.attacker)
+    new_decision = new_bundle.authorize(gate)
+    replay = old_bundle.authorize(gate)
+    ok = (
+        old_decision.accepted
+        and new_decision.accepted
+        and not replay.accepted
+        and _has(replay.reasons, "stale_or_replayed_counter", "replayed_batch_id")
+        and gate.last_counter == 2
+        and gate.state is GateState.WAIT_REQUEST
+    )
+    return TrialOutcome(ok, replay.reasons)
+
+
+def _revoked_retired_key_denied(ctx: TrialContext) -> TrialOutcome:
+    gate, registry = _key_gate(ctx, "keyring-retired-revoked")
+    if not gate.rotate_key(ctx.attacker.verifier()):
+        return TrialOutcome(False, ("setup_rotate_failed",))
+    if registry.status(ctx.signer.key_id) != "retired":
+        return TrialOutcome(False, ("setup_old_key_not_retired",))
+    old_bundle = ctx.bundle("job-key", counter=1)
+    if not gate.revoke_key(ctx.signer.key_id):
+        return TrialOutcome(False, ("setup_revoke_failed",))
+    decision = old_bundle.authorize(gate)
+    if gate.state is not GateState.WAIT_REQUEST or gate.last_counter != 0:
+        return TrialOutcome(False, ("setup_denial_changed_state",) + decision.reasons)
+    new_bundle = ctx.bundle("job-key", counter=1, signer=ctx.attacker)
+    reaccept = new_bundle.authorize(gate)
+    ok = (
+        not decision.accepted
+        and decision.reasons == ("key_revoked",)
+        and reaccept.accepted
+        and gate.last_counter == 1
+    )
+    return TrialOutcome(ok, decision.reasons)
+
+
+def _consumer_rejects_revoked_key(ctx: TrialContext) -> TrialOutcome:
+    gate, registry = _key_gate(ctx, "keyring-consumer")
+    bundle = ctx.bundle("job-key", counter=1)
+    decision = bundle.authorize(gate)
+    if not decision.accepted or decision.release is None:
+        return TrialOutcome(False, ("setup_gate_not_accepted",) + decision.reasons)
+    consumer = MockVerifiedConsumer(registry, POLICY)
+    registry.revoke(ctx.signer.key_id)
+    result = consumer.submit(decision.release, expected_job_id="job-key")
+    ok = result.get("status") == "REJECTED" and result.get("reasons") == ["key_revoked"]
+    return TrialOutcome(ok, tuple(result.get("reasons", ())))
+
+
+def _tampered_audit_faults_gate(ctx: TrialContext) -> TrialOutcome:
+    _gate, registry = _key_gate(ctx, "audit-tamper")
+    audit_path = ctx.root / "audit-tamper.audit.jsonl"
+    original = audit_path.read_bytes()
+    lines = original.decode("utf-8").splitlines()
+    if not lines:
+        return TrialOutcome(False, ("setup_no_audit_records",))
+    record = json.loads(lines[0])
+    record["event"] = "tampered_event"
+    lines[0] = json.dumps(record, sort_keys=True, separators=(",", ":"))
+    audit_path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+
+    boot = ReleaseGate(
+        registry,
+        FreshnessLedger(ctx.root / "audit-tamper.json"),
+        approved_policy_version=POLICY,
+        approved_configuration_ids={CONFIG_ID},
+        approved_calibration_ids={CALIBRATION_ID},
+        gate_id="pea-gate-adversarial",
+        recovery_token=RECOVERY_TOKEN,
+        audit_logger=AuditLogger(audit_path),
+    )
+    if boot.self_check() or boot.state is not GateState.FAULT:
+        return TrialOutcome(False, ("setup_tampered_audit_accepted",))
+    if boot.recover(RECOVERY_TOKEN) or boot.state is not GateState.FAULT:
+        return TrialOutcome(False, ("setup_tampered_audit_recovered",))
+
+    audit_path.write_bytes(original)
+    if not boot.recover(RECOVERY_TOKEN):
+        return TrialOutcome(False, ("setup_repair_recovery_failed",))
+    bundle = ctx.bundle("job-audit", counter=1)
+    decision = bundle.authorize(boot)
+    ok = (
+        decision.accepted
+        and boot.last_counter == 1
+        and boot.state is GateState.WAIT_REQUEST
+        and AuditLogger(audit_path).verify()[0] > len(lines)
+    )
+    return TrialOutcome(ok, ("audit_integrity_failure",))
+
+
 # ------------------------------------------------------------ consumer boundary
 
 
@@ -664,6 +820,12 @@ SCENARIOS: tuple[ScenarioSpec, ...] = (
     ScenarioSpec("E12_unapproved_configuration_evidence", ("E12", "E6"), "Signed evidence naming an unapproved configuration", "Denied with configuration_not_approved; no state consumed", _unapproved_configuration_evidence),
     ScenarioSpec("E12_unapproved_calibration_evidence", ("E12", "E6"), "Signed evidence naming an unapproved calibration", "Denied with calibration_not_approved; no state consumed", _unapproved_calibration_evidence),
     ScenarioSpec("E12_policy_version_mismatch", ("E12", "E6"), "Signed evidence with a different policy_version", "Denied with policy_version_mismatch; no state consumed", _policy_version_mismatch),
+    ScenarioSpec("E12_revoked_active_key_denied", ("E12",), "Revoke the active signing key at runtime, then submit its fresh bundle", "Denied as key_revoked without consuming freshness state; a rotated new key is accepted", _revoked_active_key),
+    ScenarioSpec("E12_removed_key_unavailable", ("E12",), "Remove the active key at runtime, then submit its fresh bundle", "Denied as key_unavailable without consuming freshness state; a rotated new key is accepted", _removed_key_unavailable),
+    ScenarioSpec("E12_retired_key_still_verifies_after_rotation", ("E12",), "Rotate to a new active key, accept an in-flight bundle from the retired key and one from the new key, then replay the retired-key bundle", "Both fresh bundles accepted; replay denied; counter reflects both", _retired_key_still_verifies_after_rotation),
+    ScenarioSpec("E12_revoked_retired_key_denied", ("E12",), "Rotate, revoke the retired key, then submit its in-flight bundle", "Denied as key_revoked; new active key remains accepted; no state consumed", _revoked_retired_key_denied),
+    ScenarioSpec("E12_consumer_rejects_revoked_key", ("E12",), "Accept a release, revoke the signing key in the shared registry, then submit to the consumer", "Consumer returns REJECTED with key_revoked", _consumer_rejects_revoked_key),
+    ScenarioSpec("E11_tampered_audit_faults_gate", ("E11", "E12"), "Edit a recorded audit event, boot a fresh gate over the tampered chain, and attempt recovery before repairing the file", "Self-check faults with audit_integrity_failure; recovery refused while tampered; after repair recovery succeeds and a fresh bundle is accepted", _tampered_audit_faults_gate),
     ScenarioSpec("E8_consumer_rejects_tampered_release", ("E8", "E12"), "Submit an ApprovedRelease with a modified payload to the consumer", "Consumer returns REJECTED with payload_digest_mismatch", _consumer_tampered_release),
     ScenarioSpec("E9_consumer_rejects_wrong_job", ("E9",), "Submit a valid release to the consumer for another job", "Consumer returns REJECTED with job_id_mismatch", _consumer_wrong_job),
     ScenarioSpec("E12_consumer_rejects_non_release_objects", ("E12",), "Submit None/dict/bytes/str to the consumer", "Consumer returns REJECTED with invalid_release_object", _consumer_non_release_object),

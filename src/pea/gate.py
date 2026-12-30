@@ -20,11 +20,12 @@ import threading
 from dataclasses import dataclass
 from enum import Enum
 
-from .audit import AuditLogger
+from .audit import AuditError, AuditLogger
 from .health_policy import HEALTH_POLICY_ID, HealthAssessment, health_report_digest
+from .keyring import KeyLifecycleError, KeyRegistry
 from .keys import ED25519_SIGNATURE_LEN, Verifier
 from .ledger import FreshnessLedger, LedgerError
-from .protocol import EvidenceRecord, verify_record
+from .protocol import EvidenceRecord, signing_message
 
 
 class GateState(str, Enum):
@@ -72,7 +73,7 @@ class Decision:
 class ReleaseGate:
     def __init__(
         self,
-        verifier: Verifier,
+        verifier: Verifier | KeyRegistry,
         ledger: FreshnessLedger,
         *,
         approved_policy_version: str,
@@ -83,8 +84,12 @@ class ReleaseGate:
         recovery_token: bytes | None = None,
         audit_logger: AuditLogger | None = None,
     ):
-        if not isinstance(verifier, Verifier):
-            raise TypeError("verifier must be a Verifier")
+        if isinstance(verifier, Verifier):
+            key_registry = KeyRegistry.from_verifier(verifier)
+        elif isinstance(verifier, KeyRegistry):
+            key_registry = verifier
+        else:
+            raise TypeError("verifier must be a Verifier or KeyRegistry")
         if not isinstance(ledger, FreshnessLedger):
             raise TypeError("ledger must be a FreshnessLedger")
         if not isinstance(approved_policy_version, str) or not approved_policy_version:
@@ -95,7 +100,7 @@ class ReleaseGate:
             raise ValueError("gate_id must be a non-empty string")
         if recovery_token is not None and (not isinstance(recovery_token, (bytes, bytearray)) or not recovery_token):
             raise ValueError("recovery_token must be non-empty bytes or None")
-        self._verifier = verifier
+        self._keys = key_registry
         self._ledger = ledger
         self._approved_policy_version = approved_policy_version
         self._approved_health_policy_id = approved_health_policy_id
@@ -135,6 +140,10 @@ class ReleaseGate:
         with self._lock:
             return self._ledger.last_counter
 
+    @property
+    def key_registry(self) -> KeyRegistry:
+        return self._keys
+
     def _log(self, event: str, **fields) -> bool:
         """Write an audit event; returns False instead of raising on audit failure."""
         try:
@@ -150,12 +159,22 @@ class ReleaseGate:
     # ------------------------------------------------------------- lifecycle
 
     def self_check(self) -> bool:
-        """Run startup checks: key material present, policy configured, ledger loadable."""
+        """Run startup checks: audit chain, trusted keys, policy configured, ledger loadable."""
         with self._lock:
             if self._state == GateState.FAULT:
                 self._log("self_check_refused_fault_state")
                 return False
             self._state = GateState.SELF_CHECK
+            try:
+                self._audit.verify()
+            except AuditError as exc:
+                self._fault("audit_integrity_failure", detail=str(exc))
+                return False
+            try:
+                self._keys.reload()
+            except KeyLifecycleError as exc:
+                self._fault("key_registry_unavailable", detail=str(exc))
+                return False
             if not self._log("self_check_started"):
                 self._state = GateState.FAULT
                 return False
@@ -164,7 +183,10 @@ class ReleaseGate:
             except LedgerError as exc:
                 self._fault("ledger_unavailable", detail=str(exc))
                 return False
-            if not self._approved_policy_version or not self._approved_health_policy_id or not self._verifier.key_id:
+            if not self._keys.has_trusted_key:
+                self._fault("no_trusted_keys")
+                return False
+            if not self._approved_policy_version or not self._approved_health_policy_id:
                 self._fault("configuration_incomplete")
                 return False
             self._state = GateState.WAIT_REQUEST
@@ -172,7 +194,8 @@ class ReleaseGate:
                 "self_check_passed",
                 policy_version=self._approved_policy_version,
                 health_policy_id=self._approved_health_policy_id,
-                key_id=self._verifier.key_id,
+                key_id=self._keys.active_key_id,
+                trusted_key_ids=list(self._keys.trusted_key_ids),
                 last_counter=self._ledger.last_counter,
             ):
                 self._state = GateState.FAULT
@@ -205,15 +228,109 @@ class ReleaseGate:
                 self._fault("recovery_not_authorised")
                 return False
             try:
+                self._audit.verify()
+            except AuditError as exc:
+                self._fault("audit_integrity_failure", detail=str(exc))
+                return False
+            try:
+                self._keys.reload()
+            except KeyLifecycleError as exc:
+                self._fault("key_registry_unavailable", detail=str(exc))
+                return False
+            try:
                 self._ledger.reload()
             except LedgerError as exc:
                 self._fault("ledger_unavailable", detail=str(exc))
+                return False
+            if not self._keys.has_trusted_key:
+                self._fault("no_trusted_keys")
                 return False
             self._state = GateState.WAIT_REQUEST
             if not self._log(
                 "recovered",
                 last_counter=self._ledger.last_counter,
                 policy_version=self._approved_policy_version,
+                key_id=self._keys.active_key_id,
+                trusted_key_ids=list(self._keys.trusted_key_ids),
+            ):
+                self._state = GateState.FAULT
+                return False
+            return True
+
+    # -------------------------------------------------------------- key lifecycle
+
+    def rotate_key(self, verifier: Verifier) -> bool:
+        """Retire the current active key and activate ``verifier`` (live, audited).
+
+        The ledger and audit chain are not reset. Evidence signed by a retired
+        key remains verifiable until that key is revoked or removed.
+        """
+        if not isinstance(verifier, Verifier):
+            raise TypeError("verifier must be a Verifier")
+        with self._lock:
+            if self._state == GateState.FAULT:
+                self._log("key_change_refused_fault_state", operation="rotate")
+                return False
+            try:
+                previous_key_id = self._keys.rotate(verifier)
+            except KeyLifecycleError as exc:
+                if not self._log("key_change_rejected", operation="rotate", reason=str(exc)):
+                    self._state = GateState.FAULT
+                return False
+            if not self._log(
+                "key_rotated",
+                previous_key_id=previous_key_id,
+                key_id=verifier.key_id,
+                active_key_id=self._keys.active_key_id,
+                trusted_key_ids=list(self._keys.trusted_key_ids),
+            ):
+                self._state = GateState.FAULT
+                return False
+            return True
+
+    def revoke_key(self, key_id: str) -> bool:
+        """Revoke a known key (active or retired); live, audited and terminal."""
+        if not isinstance(key_id, str) or not key_id:
+            raise ValueError("key_id must be a non-empty string")
+        with self._lock:
+            if self._state == GateState.FAULT:
+                self._log("key_change_refused_fault_state", operation="revoke")
+                return False
+            try:
+                self._keys.revoke(key_id)
+            except KeyLifecycleError as exc:
+                if not self._log("key_change_rejected", operation="revoke", key_id=key_id, reason=str(exc)):
+                    self._state = GateState.FAULT
+                return False
+            if not self._log(
+                "key_revoked",
+                key_id=key_id,
+                active_key_id=self._keys.active_key_id,
+                trusted_key_ids=list(self._keys.trusted_key_ids),
+            ):
+                self._state = GateState.FAULT
+                return False
+            return True
+
+    def remove_key(self, key_id: str) -> bool:
+        """Mark a known trusted key unavailable at runtime; live, audited and terminal."""
+        if not isinstance(key_id, str) or not key_id:
+            raise ValueError("key_id must be a non-empty string")
+        with self._lock:
+            if self._state == GateState.FAULT:
+                self._log("key_change_refused_fault_state", operation="remove")
+                return False
+            try:
+                self._keys.remove(key_id)
+            except KeyLifecycleError as exc:
+                if not self._log("key_change_rejected", operation="remove", key_id=key_id, reason=str(exc)):
+                    self._state = GateState.FAULT
+                return False
+            if not self._log(
+                "key_removed",
+                key_id=key_id,
+                active_key_id=self._keys.active_key_id,
+                trusted_key_ids=list(self._keys.trusted_key_ids),
             ):
                 self._state = GateState.FAULT
                 return False
@@ -304,8 +421,11 @@ class ReleaseGate:
 
         # ---- VERIFY_EVIDENCE: signature + binding ------------------------
         self._state = GateState.VERIFY_EVIDENCE
-        if not verify_record(evidence, signature, self._verifier):
-            reasons.append("invalid_evidence_authentication")
+        authenticated, key_reason = self._keys.authenticate(
+            evidence.key_id, signing_message(evidence), signature
+        )
+        if not authenticated:
+            reasons.append(key_reason or "invalid_evidence_authentication")
         if evidence.batch_id != batch_id:
             reasons.append("batch_id_mismatch")
         if evidence.job_id != expected_job_id or batch_job_id != expected_job_id:

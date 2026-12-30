@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use this repository or its research documents, please cite it as below."
 type: software
 title: "Photonic Entropy Assurance: Research Repository for Hardware-Assisted Runtime Assurance and Provenance for Photonic Physical Entropy in Quantum-Computing Workflows"
-version: 0.4.0
+version: 0.5.0
 date-released: 2026-12-31
 authors:
   - family-names: Sultana
@@ -26,6 +26,8 @@ abstract: >-
   health policy v0.3 (the latter with a demonstration telemetry envelope,
   RCT/APT-style checks and a synthetic fault generator), canonical CBOR,
   Ed25519, persistent freshness ledger, fail-closed release gate, verified
-  Qiskit simulator consumer, and a repeatable adversarial evaluation harness
-  with software restart/crash-boundary tests. It is not a photonic source,
-  not a hardware root of trust, and not an entropy certificate.
+  Qiskit simulator consumer, a software key registry with rotation/revocation/
+  runtime removal, a hash-chained audit log, and a repeatable adversarial
+  evaluation harness with software restart/crash-boundary tests. It is not a
+  photonic source, not a hardware root of trust, and not an entropy
+  certificate.
