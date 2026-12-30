@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Local tooling / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Secrets and keys — never commit private keys or lab credentials
+*.pem
+*.key
+*.p12
+*.pfx
+.env
+.env.*
+secrets/
+keys/private/
+
+# Raw laboratory data and large local artefacts (store manifests, not raw data)
+data/lab-approved/
+data/raw/
+*.h5
+*.hdf5
+*.bin
+*.raw
+
+# Experiment outputs that should stay local unless explicitly released
+experiments/logs/*
+!experiments/logs/.gitkeep

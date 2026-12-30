@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this repository or its research documents, please cite it as below."
+type: software
+title: "Photonic Entropy Assurance: Research Repository for Hardware-Assisted Runtime Assurance and Provenance for Photonic Physical Entropy in Quantum-Computing Workflows"
+version: 0.1.0
+date-released: 2026-12-31
+authors:
+  - family-names: Sultana
+    given-names: Jasmine
+    orcid: "https://orcid.org/0009-0002-4044-8611"
+license: MIT
+repository-code: "https://github.com/Jasy002/photonic-entropy-assurance"
+keywords:
+  - photonic physical entropy
+  - entropy-source assurance
+  - cryptographic provenance
+  - FPGA security
+  - quantum computing
+  - runtime assurance
+abstract: >-
+  Research repository for a source-specific, hardware-assisted runtime
+  assurance and provenance framework for photonic physical entropy delivered
+  to quantum-computing workflows. Contains the research proposal, execution
+  roadmap, independent review, revised research plan, and a synthetic
+  software-only assurance MVP (not a photonic source or entropy certificate).

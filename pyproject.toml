@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "photonic-entropy-assurance"
+version = "0.1.0"
+description = "Research repository: hardware-assisted runtime assurance and provenance for photonic physical entropy in quantum-computing workflows (synthetic software MVP)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Jasmine Sultana" }]
+keywords = ["entropy-source assurance", "photonic entropy", "provenance", "FPGA security", "quantum computing"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering",
+  "Topic :: Security :: Cryptography",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["python-docx>=1.0"]
+
+[project.urls]
+Homepage = "https://github.com/Jasy002/photonic-entropy-assurance"
+Repository = "https://github.com/Jasy002/photonic-entropy-assurance"
+
+[tool.setuptools.packages.find]
+where = ["src"]
