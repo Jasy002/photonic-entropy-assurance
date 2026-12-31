@@ -717,6 +717,8 @@ class KeyCustodyTests(unittest.TestCase):
         self.assertIn("key_file_unreadable", str(caught.exception))
         bad_path = self.tmp / "bad.key"
         bad_path.write_text("not a pem", encoding="utf-8")
+        if os.name == "posix":
+            os.chmod(bad_path, 0o600)  # exercise the PEM-parse error path, not the permission check
         with self.assertRaises(KeyCustodyError) as caught:
             load_signer_from_file(bad_path)
         self.assertIn("key_invalid_or_wrong_password", str(caught.exception))
