@@ -2,6 +2,8 @@
 
 Status: draft to be frozen and timestamped (OSF or Zenodo) **before** held-out data collection. Once frozen, changes are logged as dated amendments with justification.
 
+Companion: `docs/plan/PREREGISTRATION_DRAFT.md` (v0.1, unfrozen) is the registration-ready parent document — track selection (P physical / S software-only synthetic fallback), hypotheses H1–H6, endpoints, decision rules, freeze block and checklist — and references this file as its statistical annex. Neither document is frozen, timestamped or registered yet.
+
 ## 1. Objectives and endpoints
 
 | Priority | Endpoint | Definition | Stratified by |

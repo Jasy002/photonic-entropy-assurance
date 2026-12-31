@@ -20,15 +20,17 @@ Research repository of **Jasmine Sultana** ([Jasy002](https://github.com/Jasy002
 | `docs/roadmap/` | Complete 12-month research roadmap and execution plan v1 (`.docx` + generated `ROADMAP.md`) |
 | `docs/review/PROPOSAL_AND_PLAN_REVIEW.md` | Independent review of both documents, reference verification results, MVP defect findings, required revisions |
 | `docs/plan/BEST_RESEARCH_PLAN.md` | **Adopted research plan v2**: sharper claims with falsification conditions, protocol design, gated timeline, fallbacks |
+| `docs/plan/PREREGISTRATION_DRAFT.md` | **Unfrozen pre-registration draft v0.1** (not timestamped or registered): Track P physical / Track S software-only synthetic fallback, hypotheses H1–H6 with falsification rules, endpoints and decision rules, threshold procedure, sample-size anchors, freeze block, amendments log and checklist |
 | `docs/plan/HOST_LAB_QUESTIONS.md` | Questions and outreach log for the prospective host laboratory (FONQP, IIT Kharagpur) |
 | `docs/status/IMPLEMENTATION_STATUS.md` | **What has been done so far** — delivery record for package 0.6.0: software delivered per work package, module/test inventory, verification results, decision register, commit history, gate status, claim limits and next steps |
 | `docs/protocol/EVIDENCE_PROTOCOL_V0_3.md` | **Implemented protocol v0.3 / health policy v0.3 specification (package 0.6.0)**: telemetry envelope, demonstration RCT/APT, synthetic fault generator, software key-lifecycle registry (rotation/revocation/runtime removal), hash-chained audit log, signed audit/ledger checkpoints, adversarial harness, restart/crash semantics, canonical CBOR, Ed25519, ledger, gate state machine, invariant/test status |
 | `docs/protocol/EVIDENCE_PROTOCOL_V0_2.md` | Historical first-increment specification (superseded by v0.3; kept as record) |
+| `docs/review/GATE_G3_EVIDENCE_PACK.md` | **Gate G3 evidence pack and claim register** (package 0.6.0): evidence index, bounded software claims K-01…K-12 with mandatory limits, non-claims, residual risks R-G3-01…R-G3-10, verification snapshot and blank sign-off block — assembled for review, G3 **not closed** |
 | `docs/threat_model/THREAT_MODEL.md` | Draft threat model v0.3 (threats T1–T13, assumptions, controls, status) |
 | `docs/data_dictionary/DATA_DICTIONARY.md` | Telemetry, health report and evidence schema notes |
 | `docs/literature/LITERATURE_MATRIX.csv` | Verified starting literature/standards matrix |
 | `docs/decision_log/DECISION_LOG.md` | Decisions D-001… with rationale; append-only |
-| `experiments/protocols/` | Experiment matrix E0–E12 and pre-registration statistical analysis plan |
+| `experiments/protocols/` | Experiment matrix E0–E12 and statistical analysis plan (statistical annex to `docs/plan/PREREGISTRATION_DRAFT.md`) |
 | `experiments/reports/ADVERSARIAL_TEST_REPORT.md` | Generated software adversarial report (35 scenarios x 100 trials, synthetic data; not a proof or hardware result) |
 | `experiments/run_manifests/` | Run manifest template |
 | `configs/`, `data/`, `notebooks/`, `figures/`, `paper/` | Placeholders and data-governance notes for upcoming work |
@@ -104,7 +106,7 @@ The test commands also work without installation because the test files add `src
 
 For the consolidated record of what has been built, tested and verified so far — per work package, with exact commands, results, decision IDs, gate status and open items — see **`docs/status/IMPLEMENTATION_STATUS.md`**.
 
-Read `docs/plan/BEST_RESEARCH_PLAN.md` for the full plan. Summary: **WP0-WP8** across a gated 12-month track (M.Tech / first paper) with a software-only synthetic fallback if host-lab access or FPGA hardware is not confirmed by the Month-2 gate; an optional 18-24-month doctoral extension covers full physical validation and hardware evaluation. Current software status: WP3/WP4/WP5 **partial** (health envelope and synthetic fault scaffold, protocol and gate software paths, adversarial report and restart/crash semantics, software key lifecycle (rotation/revocation/runtime removal), hash-chained audit and local software-signed audit/ledger checkpoints implemented; calibration on real telemetry, protected key custody, externally protected anchoring, hardware gate, formal proofs, pre-registration freeze and physical experiments outstanding).
+Read `docs/plan/BEST_RESEARCH_PLAN.md` for the full plan. Summary: **WP0-WP8** across a gated 12-month track (M.Tech / first paper) with a software-only synthetic fallback if host-lab access or FPGA hardware is not confirmed by the Month-2 gate; an optional 18-24-month doctoral extension covers full physical validation and hardware evaluation. Current software status: WP3/WP4/WP5 **partial** (health envelope and synthetic fault scaffold, protocol and gate software paths, adversarial report and restart/crash semantics, software key lifecycle (rotation/revocation/runtime removal), hash-chained audit and local software-signed audit/ledger checkpoints implemented; calibration on real telemetry, protected key custody, externally protected anchoring, hardware gate, formal proofs, pre-registration freeze (draft v0.1 exists, unfrozen and unregistered) and physical experiments outstanding; Gate G3 evidence pack is assembled for review but G3 is not closed).
 
 ## Claim discipline (applies to every file in this repository)
 
