@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import threading
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 
 from .audit import AuditError, AuditLogger
+from .checkpoint import CheckpointError, verify_anchor_file
 from .health_policy import HEALTH_POLICY_ID, HealthAssessment, health_report_digest
 from .keyring import KeyLifecycleError, KeyRegistry
 from .keys import ED25519_SIGNATURE_LEN, Verifier
@@ -83,6 +86,8 @@ class ReleaseGate:
         gate_id: str = "pea-gate-001",
         recovery_token: bytes | None = None,
         audit_logger: AuditLogger | None = None,
+        audit_anchor_path: str | os.PathLike | None = None,
+        audit_anchor_verifier: Verifier | None = None,
     ):
         if isinstance(verifier, Verifier):
             key_registry = KeyRegistry.from_verifier(verifier)
@@ -100,6 +105,15 @@ class ReleaseGate:
             raise ValueError("gate_id must be a non-empty string")
         if recovery_token is not None and (not isinstance(recovery_token, (bytes, bytearray)) or not recovery_token):
             raise ValueError("recovery_token must be non-empty bytes or None")
+        if (audit_anchor_path is None) != (audit_anchor_verifier is None):
+            raise ValueError("audit_anchor_path and audit_anchor_verifier must be provided together")
+        anchor_path: Path | None = None
+        if audit_anchor_path is not None:
+            if not isinstance(audit_anchor_verifier, Verifier):
+                raise TypeError("audit_anchor_verifier must be a Verifier")
+            if not isinstance(audit_anchor_path, (str, os.PathLike)) or not str(audit_anchor_path):
+                raise ValueError("audit_anchor_path must be a non-empty path")
+            anchor_path = Path(audit_anchor_path)
         self._keys = key_registry
         self._ledger = ledger
         self._approved_policy_version = approved_policy_version
@@ -109,6 +123,8 @@ class ReleaseGate:
         self._gate_id = gate_id
         self._recovery_token = bytes(recovery_token) if recovery_token is not None else None
         self._audit = audit_logger if audit_logger is not None else AuditLogger(None)
+        self._anchor_path = anchor_path
+        self._anchor_verifier = audit_anchor_verifier if anchor_path is not None else None
         self._lock = threading.RLock()
         self._state = GateState.BOOT
 
@@ -144,6 +160,10 @@ class ReleaseGate:
     def key_registry(self) -> KeyRegistry:
         return self._keys
 
+    @property
+    def audit_anchor_path(self) -> Path | None:
+        return self._anchor_path
+
     def _log(self, event: str, **fields) -> bool:
         """Write an audit event; returns False instead of raising on audit failure."""
         try:
@@ -155,6 +175,22 @@ class ReleaseGate:
     def _fault(self, reason: str, **fields) -> None:
         self._state = GateState.FAULT
         self._log("fault", reason=reason, **fields)
+
+    def _check_audit_anchor(self) -> bool:
+        """Verify the configured signed audit/ledger anchor against current state."""
+        if self._anchor_path is None or self._anchor_verifier is None:
+            return True
+        try:
+            verify_anchor_file(
+                self._anchor_path,
+                self._anchor_verifier,
+                audit=self._audit,
+                ledger=self._ledger,
+            )
+        except (CheckpointError, AuditError) as exc:
+            self._fault("audit_anchor_failure", detail=str(exc))
+            return False
+        return True
 
     # ------------------------------------------------------------- lifecycle
 
@@ -182,6 +218,8 @@ class ReleaseGate:
                 self._ledger.reload()
             except LedgerError as exc:
                 self._fault("ledger_unavailable", detail=str(exc))
+                return False
+            if not self._check_audit_anchor():
                 return False
             if not self._keys.has_trusted_key:
                 self._fault("no_trusted_keys")
@@ -241,6 +279,8 @@ class ReleaseGate:
                 self._ledger.reload()
             except LedgerError as exc:
                 self._fault("ledger_unavailable", detail=str(exc))
+                return False
+            if not self._check_audit_anchor():
                 return False
             if not self._keys.has_trusted_key:
                 self._fault("no_trusted_keys")

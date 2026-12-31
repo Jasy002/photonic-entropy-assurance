@@ -62,6 +62,7 @@ class FreshnessLedger:
         self._last_counter = 0
         self._batch_ids: set[str] = set()
         self._evidence_ids: set[str] = set()
+        self._integrity_sha256: str | None = None
         if not self._path.exists():
             if not create_if_missing:
                 raise LedgerError("ledger_missing")
@@ -79,6 +80,14 @@ class FreshnessLedger:
             return self._last_counter
 
     @property
+    def integrity_checksum(self) -> str:
+        """SHA-256 checksum of the loaded/persisted ledger payload (unkeyed)."""
+        with self._lock:
+            if self._integrity_sha256 is None:
+                raise LedgerError("ledger_not_loaded")
+            return self._integrity_sha256
+
+    @property
     def consumed_batch_ids(self) -> frozenset[str]:
         with self._lock:
             return frozenset(self._batch_ids)
@@ -89,7 +98,8 @@ class FreshnessLedger:
             return frozenset(self._evidence_ids)
 
     def _write_atomic(self, payload: dict) -> None:
-        document = {"payload": payload, "integrity_sha256": _integrity(payload)}
+        checksum = _integrity(payload)
+        document = {"payload": payload, "integrity_sha256": checksum}
         directory = self._path.parent if str(self._path.parent) else Path(".")
         tmp_name = None
         try:
@@ -101,6 +111,7 @@ class FreshnessLedger:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp_name, self._path)
+            self._integrity_sha256 = checksum
         except OSError as exc:
             if tmp_name is not None:
                 try:
@@ -145,6 +156,7 @@ class FreshnessLedger:
             self._last_counter = last_counter
             self._batch_ids = set(batch_ids)
             self._evidence_ids = set(evidence_ids)
+            self._integrity_sha256 = expected
 
     def batch_consumed(self, batch_id: str) -> bool:
         with self._lock:

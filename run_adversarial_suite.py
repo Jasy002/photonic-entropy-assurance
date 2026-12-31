@@ -37,7 +37,7 @@ def render_markdown(report: SuiteReport, *, command: str | None = None) -> str:
         "",
         "**Scope.** Software-only adversarial evaluation of the release gate and verified consumers on "
         "deterministic synthetic bytes with TEST-ONLY Ed25519 keys, a local single-writer JSON ledger, a file-backed "
-        "software key registry and a hash-chained audit log. "
+        "software key registry, a hash-chained audit log and local signed audit/ledger checkpoints. "
         "It is not a formal proof, not a hardware root-of-trust result and not a physical experiment. "
         "The consumer is stateless by design in this prototype, so replay resistance applies to "
         "gate-mediated delivery, not to direct re-submission of a captured `ApprovedRelease` object.",
@@ -92,11 +92,15 @@ def render_markdown(report: SuiteReport, *, command: str | None = None) -> str:
             "- No hardware root of trust, protected non-volatile anti-rollback storage, TOCTOU-safe buffer "
             "ownership or malicious-host resistance. The software gate trusts its host process; an adversary "
             "that can rewrite the ledger JSON and its unkeyed checksum can roll it back.",
-            "- Key rotation/revocation/removal and audit hash chaining are exercised only in the local software registry "
-            "and audit file with a trusted host. The key registry's unkeyed checksum and the unkeyed audit hash chain "
-            "can be rewritten by an adversary with file-write access; truncation of the audit tail is only detectable "
-            "with an externally anchored head. There is no protected key storage, hardware-backed revocation, signed "
-            "checkpoint or malicious-host resistance.",
+            "- Key rotation/revocation/removal, audit hash chaining and audit/ledger rollback detection are exercised "
+            "only with local software files and a trusted host. A signed checkpoint (`src/pea/checkpoint.py`) binds an "
+            "audit position (record count and head hash) and ledger state, and a gate configured with the checkpoint "
+            "file and public key faults (`audit_anchor_failure`) when the chain or ledger falls below it or the "
+            "signature is invalid. Limits: the checkpoint key is software-only; an adversary who can rewrite the "
+            "checkpoint file and the data files, or who holds the checkpoint signing key, is not detected; rollback to "
+            "exactly the anchored state is indistinguishable from that state; the anchor binds a point in time, not "
+            "later records. There is no protected key storage, hardware-backed revocation or anti-rollback storage, "
+            "external timestamping, or malicious-host resistance.",
             "- No photonic source, entropy assessment, physical fault injection or held-out evaluation. "
             "Restart semantics under simulated process crashes are defined and tested in "
             "`docs/protocol/EVIDENCE_PROTOCOL_V0_3.md`; they are not a hardware power-loss guarantee.",

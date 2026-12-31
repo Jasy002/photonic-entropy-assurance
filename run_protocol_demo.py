@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from pea.audit import AuditLogger
+from pea.checkpoint import sign_checkpoint, verify_anchor_file, write_checkpoint
 from pea.consumer import MockVerifiedConsumer, QiskitWorkflowConsumer
 from pea.faults import generate_case, normal_telemetry
 from pea.gate import ReleaseGate
@@ -78,7 +79,8 @@ def _assess(batch, telemetry, context: EvidenceContext):
 def main() -> None:
     print("=== Photonic Entropy Assurance: evidence protocol v0.3 + key lifecycle/audit (software demo) ===")
     print("NOTICE: synthetic test bytes and synthetic telemetry only; no photonic source, no entropy certification.")
-    print("NOTICE: software-only key lifecycle and unkeyed audit hash chain; not a hardware root of trust.")
+    print("NOTICE: software-only key lifecycle, unkeyed audit hash chain and local signed checkpoint; "
+          "not a hardware root of trust.")
     with tempfile.TemporaryDirectory(prefix="pea-protocol-demo-") as tmp:
         ledger_path = Path(tmp) / "ledger.json"
         audit_path = Path(tmp) / "audit.jsonl"
@@ -265,8 +267,61 @@ def main() -> None:
         key_events = [name for name in names if name.startswith("key_")]
         print(f"\n[audit] {count} chained audit events verified; head={head[:16]}... "
               f"key_events={key_events}")
-        print("[audit] chain is unkeyed SHA-256 (software tamper-evidence only, no external anchor); "
+        print("[audit] chain is unkeyed SHA-256 (software tamper-evidence only); "
               "temporary JSONL deleted on exit")
+
+        # [11] Signed audit/ledger checkpoint (software anchor): sign the current chain head
+        # and ledger state; a fresh gate verifies the anchor at startup, and a tail rollback
+        # below the anchored position faults the gate until the original files are restored.
+        print("\n[11] Signed audit/ledger checkpoint (software anchor; local files only)")
+        anchor_signer = Signer.generate()
+        anchor_path = Path(tmp) / "audit.checkpoint.json"
+        latest = logger.read_events()
+        ledger_state = FreshnessLedger(ledger_path)
+        checkpoint = sign_checkpoint(
+            anchor_signer,
+            audit_record_count=len(latest),
+            audit_head_hash=latest[-1]["entry_hash"],
+            ledger_last_counter=ledger_state.last_counter,
+            ledger_integrity_sha256=ledger_state.integrity_checksum,
+        )
+        write_checkpoint(anchor_path, checkpoint)
+        payload = verify_anchor_file(anchor_path, anchor_signer.verifier(), audit=logger, ledger=ledger_state)
+        print(f"[11] anchor written+verified: records={payload['audit_record_count']} "
+              f"ledger_last_counter={payload['ledger_last_counter']} key_id={anchor_signer.key_id}")
+
+        def _anchored_gate() -> ReleaseGate:
+            return ReleaseGate(
+                KeyRegistry(keys_path),
+                FreshnessLedger(ledger_path),
+                approved_policy_version=POLICY,
+                approved_configuration_ids={"synthetic-config-001"},
+                approved_calibration_ids={"synthetic-calibration-001"},
+                gate_id="pea-gate-demo-001",
+                recovery_token=RECOVERY_TOKEN,
+                audit_logger=AuditLogger(audit_path),
+                audit_anchor_path=anchor_path,
+                audit_anchor_verifier=anchor_signer.verifier(),
+            )
+
+        full_audit = audit_path.read_bytes()
+        anchored = _anchored_gate()
+        print(f"[11] fresh anchored gate self_check={anchored.self_check()} "
+              f"state={anchored.state.value} last_counter={anchored.last_counter}")
+
+        lines = full_audit.decode("utf-8").splitlines()
+        audit_path.write_text("\n".join(lines[: len(lines) - 3]) + "\n", encoding="utf-8")
+        rolled_back = _anchored_gate()
+        self_check_ok = rolled_back.self_check()
+        fault = AuditLogger(audit_path).read_events()[-1]
+        print(f"[11] audit tail rolled back by 3 records: self_check={self_check_ok} "
+              f"state={rolled_back.state.value} fault_reason={fault.get('reason')} "
+              f"detail={fault.get('detail')}")
+        audit_path.write_bytes(full_audit)
+        print(f"[11] original audit file restored: recover={rolled_back.recover(RECOVERY_TOKEN)} "
+              f"state={rolled_back.state.value}")
+        print("[11] anchor is a local software-signed file; an attacker who can rewrite both the anchor "
+              "and the data files is not detected")
 
 
 if __name__ == "__main__":

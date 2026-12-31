@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "photonic-entropy-assurance"
-version = "0.5.0"
+version = "0.6.0"
 description = "Research repository: hardware-assisted runtime assurance and provenance for photonic physical entropy in quantum-computing workflows (synthetic software MVP)."
 readme = "README.md"
 requires-python = ">=3.11"

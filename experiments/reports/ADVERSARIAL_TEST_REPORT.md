@@ -1,6 +1,6 @@
 # Adversarial Test Report (software prototype, synthetic data)
 
-**Scope.** Software-only adversarial evaluation of the release gate and verified consumers on deterministic synthetic bytes with TEST-ONLY Ed25519 keys, a local single-writer JSON ledger, a file-backed software key registry and a hash-chained audit log. It is not a formal proof, not a hardware root-of-trust result and not a physical experiment. The consumer is stateless by design in this prototype, so replay resistance applies to gate-mediated delivery, not to direct re-submission of a captured `ApprovedRelease` object.
+**Scope.** Software-only adversarial evaluation of the release gate and verified consumers on deterministic synthetic bytes with TEST-ONLY Ed25519 keys, a local single-writer JSON ledger, a file-backed software key registry, a hash-chained audit log and local signed audit/ledger checkpoints. It is not a formal proof, not a hardware root-of-trust result and not a physical experiment. The consumer is stateless by design in this prototype, so replay resistance applies to gate-mediated delivery, not to direct re-submission of a captured `ApprovedRelease` object.
 
 **Reproduce.**
 
@@ -11,13 +11,13 @@ python run_adversarial_suite.py --repetitions 100 --seed 20261231 --json experim
 
 | Run field | Value |
 |---|---|
-| Package version | `0.5.0` |
+| Package version | `0.6.0` |
 | Python | 3.15.2 |
 | Seed | `20261231` |
 | Repetitions per scenario | 100 |
-| Scenarios | 33 |
-| Total trials | 3300 |
-| Blocked (attack denied and stated invariant held) | 3300 |
+| Scenarios | 35 |
+| Total trials | 3500 |
+| Blocked (attack denied and stated invariant held) | 3500 |
 | Overall rejection rate | 1.000 |
 | 95% one-sided Clopper-Pearson lower bound | 0.9991 |
 | All scenarios passed | yes |
@@ -58,6 +58,8 @@ Each trial uses a fresh synthetic batch, fresh temporary ledger/gate and the dec
 | `E12_revoked_retired_key_denied` | E12 | 100 | 100 | 1.000 | 0.9705 | `key_revoked` |
 | `E12_consumer_rejects_revoked_key` | E12 | 100 | 100 | 1.000 | 0.9705 | `key_revoked` |
 | `E11_tampered_audit_faults_gate` | E11, E12 | 100 | 100 | 1.000 | 0.9705 | `audit_integrity_failure` |
+| `E11_audit_checkpoint_blocks_audit_tail_tampering` | E11, E12 | 100 | 100 | 1.000 | 0.9705 | `audit_anchor_failure` |
+| `E11_audit_checkpoint_blocks_ledger_rollback_and_forgery` | E11, E12 | 100 | 100 | 1.000 | 0.9705 | `audit_anchor_failure` |
 | `E8_consumer_rejects_tampered_release` | E8, E12 | 100 | 100 | 1.000 | 0.9705 | `payload_digest_mismatch` |
 | `E9_consumer_rejects_wrong_job` | E9 | 100 | 100 | 1.000 | 0.9705 | `job_id_mismatch` |
 | `E12_consumer_rejects_non_release_objects` | E12 | 100 | 100 | 1.000 | 0.9705 | `invalid_release_object` |
@@ -96,6 +98,8 @@ Each trial uses a fresh synthetic batch, fresh temporary ledger/gate and the dec
 | `E12_revoked_retired_key_denied` | E12 | Rotate, revoke the retired key, then submit its in-flight bundle | Denied as key_revoked; new active key remains accepted; no state consumed |
 | `E12_consumer_rejects_revoked_key` | E12 | Accept a release, revoke the signing key in the shared registry, then submit to the consumer | Consumer returns REJECTED with key_revoked |
 | `E11_tampered_audit_faults_gate` | E11, E12 | Edit a recorded audit event, boot a fresh gate over the tampered chain, and attempt recovery before repairing the file | Self-check faults with audit_integrity_failure; recovery refused while tampered; after repair recovery succeeds and a fresh bundle is accepted |
+| `E11_audit_checkpoint_blocks_audit_tail_tampering` | E11, E12 | Truncate the audit chain below a signed checkpoint, roll back its last record, or rewrite it to the anchored length with a different head, then boot a fresh anchored gate | Self-check faults with audit_anchor_failure (rollback or anchor mismatch); recovery refused until the original chain is restored; a fresh higher-counter bundle is then accepted |
+| `E11_audit_checkpoint_blocks_ledger_rollback_and_forgery` | E11, E12 | Roll the freshness ledger back below the anchored counter, substitute a valid ledger at the anchored counter, or forge the checkpoint signature, then boot a fresh anchored gate | Self-check faults with audit_anchor_failure; recovery refused until the original ledger and checkpoint are restored; a fresh higher-counter bundle is then accepted |
 | `E8_consumer_rejects_tampered_release` | E8, E12 | Submit an ApprovedRelease with a modified payload to the consumer | Consumer returns REJECTED with payload_digest_mismatch |
 | `E9_consumer_rejects_wrong_job` | E9 | Submit a valid release to the consumer for another job | Consumer returns REJECTED with job_id_mismatch |
 | `E12_consumer_rejects_non_release_objects` | E12 | Submit None/dict/bytes/str to the consumer | Consumer returns REJECTED with invalid_release_object |
@@ -104,7 +108,7 @@ Each trial uses a fresh synthetic batch, fresh temporary ledger/gate and the dec
 
 - No formal verification: machine-checked properties (SymbiYosys/SMT on RTL) remain WP6 and must be reported separately from these tests.
 - No hardware root of trust, protected non-volatile anti-rollback storage, TOCTOU-safe buffer ownership or malicious-host resistance. The software gate trusts its host process; an adversary that can rewrite the ledger JSON and its unkeyed checksum can roll it back.
-- Key rotation/revocation/removal and audit hash chaining are exercised only in the local software registry and audit file with a trusted host. The key registry's unkeyed checksum and the unkeyed audit hash chain can be rewritten by an adversary with file-write access; truncation of the audit tail is only detectable with an externally anchored head. There is no protected key storage, hardware-backed revocation, signed checkpoint or malicious-host resistance.
+- Key rotation/revocation/removal, audit hash chaining and audit/ledger rollback detection are exercised only with local software files and a trusted host. A signed checkpoint (`src/pea/checkpoint.py`) binds an audit position (record count and head hash) and ledger state, and a gate configured with the checkpoint file and public key faults (`audit_anchor_failure`) when the chain or ledger falls below it or the signature is invalid. Limits: the checkpoint key is software-only; an adversary who can rewrite the checkpoint file and the data files, or who holds the checkpoint signing key, is not detected; rollback to exactly the anchored state is indistinguishable from that state; the anchor binds a point in time, not later records. There is no protected key storage, hardware-backed revocation or anti-rollback storage, external timestamping, or malicious-host resistance.
 - No photonic source, entropy assessment, physical fault injection or held-out evaluation. Restart semantics under simulated process crashes are defined and tested in `docs/protocol/EVIDENCE_PROTOCOL_V0_3.md`; they are not a hardware power-loss guarantee.
 - The 100% rejection counts are finite seeded software trials; the lower bound is a statistical summary of those trials, not a proof about arbitrary implementations or adversaries.
 

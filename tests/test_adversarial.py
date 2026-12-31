@@ -27,8 +27,8 @@ class AdversarialSuiteTests(unittest.TestCase):
     def test_every_declared_scenario_passes_all_trials(self):
         report = self.report
         self.assertEqual(len(report.scenarios), len(SCENARIOS))
-        self.assertEqual(len(report.scenarios), 33)
-        self.assertEqual(report.total_trials, 33 * 5)
+        self.assertEqual(len(report.scenarios), 35)
+        self.assertEqual(report.total_trials, 35 * 5)
         self.assertEqual(report.total_blocked, report.total_trials)
         self.assertTrue(report.all_passed)
         self.assertEqual(report.overall_rejection_rate, 1.0)
@@ -80,6 +80,8 @@ class AdversarialSuiteTests(unittest.TestCase):
             "E12_revoked_retired_key_denied": {"key_revoked"},
             "E12_consumer_rejects_revoked_key": {"key_revoked"},
             "E11_tampered_audit_faults_gate": {"audit_integrity_failure"},
+            "E11_audit_checkpoint_blocks_audit_tail_tampering": {"audit_anchor_failure"},
+            "E11_audit_checkpoint_blocks_ledger_rollback_and_forgery": {"audit_anchor_failure"},
             "E12_consumer_rejects_non_release_objects": {"invalid_release_object"},
         }
         for scenario_id, required in expectations.items():
@@ -91,7 +93,7 @@ class AdversarialSuiteTests(unittest.TestCase):
         self.assertEqual(payload["repetitions"], 5)
         self.assertEqual(payload["seed"], 20261231)
         self.assertIn("not a formal proof", payload["scope"])
-        self.assertEqual(len(payload["scenarios"]), 33)
+        self.assertEqual(len(payload["scenarios"]), 35)
         table = self.report.markdown_table()
         self.assertTrue(table.startswith("| Scenario | Exp. |"))
         for spec in SCENARIOS:

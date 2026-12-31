@@ -4,7 +4,9 @@ Status: **software prototype implemented** (31 December 2026) for WP3/WP4/WP5 of
 Supersedes `docs/protocol/EVIDENCE_PROTOCOL_V0_2.md` as the authoritative specification; v0.2 remains in the
 repository as the historical record of the first software increment. Package **0.5.0** adds a software-only
 key-lifecycle registry (rotation, revocation, runtime key removal) and a hash-chained audit log verified at gate
-startup/recovery; the signed wire protocol, schema, domain strings, health policy and frozen vector remain **v0.3**.
+startup/recovery; package **0.6.0** adds software-signed audit/ledger checkpoints (local anchor file, operator key
+loading from environment/PEM, create/verify CLI) verified at gate startup/recovery. The signed wire protocol,
+schema, domain strings, health policy and frozen vector remain **v0.3**.
 Scope: synthetic test bytes and synthetic/simulated telemetry only, research-grade, **not** a production security
 boundary and **not** a hardware root of trust. Formal properties I1–I8 remain **unproved**; this document reports
 what is tested in software and what is still assumed or deferred. See `docs/threat_model/THREAT_MODEL.md` for
@@ -16,15 +18,16 @@ adversaries and residual risk.
 | Health policy id | `pea-health-envelope-v0.3` (report digest domain `pea-health-report-v0.3\x00`) |
 | Telemetry schema version | `pea-telemetry/0.1` (map digest is SHA-256 over canonical CBOR, no domain prefix) |
 | Envelope policy id (demonstration) | `pea-envelope-synthetic-v0.3` |
-| Package version | `0.5.0` (extra `[qiskit]` optional; `[dev]` for docs/tests) |
+| Package version | `0.6.0` (extra `[qiskit]` optional; `[dev]` for docs/tests) |
 | Encoding | deterministic CBOR, RFC 8949 §4.2 (`cbor2.dumps(..., canonical=True)`) |
 | Signature | Ed25519 (via `cryptography`, OpenSSL backend); 64 bytes |
 | Hash | SHA-256 |
 | Freshness | single-writer JSON ledger with SHA-256 integrity checksum, atomic replace (unchanged from v0.2) |
 | Key lifecycle (software) | `KeyRegistry` (`src/pea/keyring.py`), document `pea-keyring/0.1`; statuses `active` / `retired` / `revoked` / `removed`; optional atomic JSON persistence |
 | Audit log (software) | hash-chained JSONL (`src/pea/audit.py`), document `pea-audit-chain/0.1`, unkeyed SHA-256 chain verified on read, `self_check` and `recover` |
+| Audit/ledger checkpoint (software) | signed JSON anchor (`src/pea/checkpoint.py`), document `pea-audit-checkpoint/0.1`, Ed25519 signature over a domain-separated canonical payload binding audit count/head hash and ledger counter/checksum; optional gate anchor via `audit_anchor_path` + `audit_anchor_verifier` |
 | Source data | `SyntheticSource` **only** — no photonic source, no entropy estimation |
-| Tests | 148 unit tests (`python -m unittest discover -s tests`); 3 Qiskit tests skipped unless `[qiskit]` installed |
+| Tests | 174 unit tests (`python -m unittest discover -s tests`); 3 Qiskit tests skipped unless `[qiskit]` installed |
 
 The earlier 7-field HMAC MVP (`src/pea/provenance.py`, `src/pea/controller.py`, 16 tests in `tests/test_pipeline.py`)
 is retained only as the historical MVP baseline. HMAC is a shared-secret MAC, not a signature, and is not used by
@@ -62,6 +65,16 @@ protocol v0.3.
    `tests/test_audit_integrity.py`; the adversarial harness now has 33 scenarios (3,300 trials at 100 repetitions)
    including software key-lifecycle and audit-tamper cases. Schema, domain strings, vector, health policy and the
    freshness ledger format are unchanged; the protocol remains **v0.3**.
+9. **Post-v0.3 signed-checkpoint increment (package `0.6.0`, wire format unchanged):** adds
+   `src/pea/checkpoint.py` (document `pea-audit-checkpoint/0.1`: sign/verify/write/load a checkpoint over the audit
+   chain position and optional ledger state; verify that the chain and ledger extend the anchor),
+   `src/pea/keycustody.py` (load operator checkpoint keys from an environment variable or PEM file, never echoing
+   key material), `run_audit_checkpoint.py` (`create`/`verify` CLI) and optional `audit_anchor_path` /
+   `audit_anchor_verifier` on `ReleaseGate` (verified in `self_check`/`recover`; failure faults with
+   `audit_anchor_failure`). A ledger `integrity_checksum` property exposes the loaded ledger checksum for anchoring.
+   New tests: `tests/test_audit_anchor.py`; the adversarial harness now has 35 scenarios (3,500 trials at 100
+   repetitions), adding audit tail-rollback/rewrite and ledger-rollback/checkpoint-forgery cases. The frozen vector
+   and the signed wire format are unchanged; the protocol remains **v0.3**.
 
 ---
 
@@ -288,7 +301,7 @@ integers and vice versa. The public constants `SCHEMA_VERSION`, `SIGNING_DOMAIN`
 - Verification returns `False` (never raises) for wrong type, wrong length, wrong key id, wrong key or bad
   signature. Key custody remains in-process memory only; `private_bytes()`/`to_pem()` are for test fixtures only.
 - The single-key `Verifier` API and `verify_record` are unchanged. Multiple keys and lifecycle state are provided
-  by `KeyRegistry` (?4.4); `ReleaseGate` and `VerifiedWorkflowConsumer` accept either a `Verifier` (wrapped as a
+  by `KeyRegistry` (§4.4); `ReleaseGate` and `VerifiedWorkflowConsumer` accept either a `Verifier` (wrapped as a
   private one-key in-memory registry) or a shared `KeyRegistry`.
 
 ### 4.4 Key lifecycle registry (`src/pea/keyring.py`, package 0.5.0)
@@ -335,6 +348,73 @@ rotations unless it is constructed with a shared `KeyRegistry` (a gate exposes i
 file-write access can edit statuses and recompute the unkeyed checksum. This is not a hardware revocation
 mechanism, not a PKI, and revoking a key does not erase copies of evidence already released under it.
 
+### 4.5 Signed audit/ledger checkpoints (`src/pea/checkpoint.py`, package 0.6.0)
+
+The audit hash chain alone cannot detect tail truncation, and the ledger checksum is unkeyed, so either file can be
+rolled back by a writer with file access. A **checkpoint** is a small signed JSON document (`pea-audit-checkpoint/0.1`)
+that anchors a position in both files to an operator-held Ed25519 key (separate from evidence-signing keys):
+
+```json
+{
+  "format": "pea-audit-checkpoint/0.1",
+  "payload": {
+    "audit_chain_version": "pea-audit-chain/0.1",
+    "audit_record_count": 29,
+    "audit_head_hash": "<64 lowercase hex>",
+    "created_utc": "2026-12-31T12:00:00.000+00:00",
+    "ledger_last_counter": 5,
+    "ledger_integrity_sha256": "<64 lowercase hex>"
+  },
+  "key_id": "<checkpoint Ed25519 key id>",
+  "signature": "<128 hex chars>"
+}
+```
+
+- `sign_checkpoint(signer, *, audit_record_count, audit_head_hash, ledger_last_counter=None,
+  ledger_integrity_sha256=None, created_utc=None)` builds the payload and signs
+  `b"pea-audit-checkpoint-v0.1\x00" || canonical JSON(payload)` (`sort_keys`, compact separators, ASCII). Ledger fields
+  are optional and must be supplied together; `ledger_last_counter` comes from `FreshnessLedger.last_counter` and
+  `ledger_integrity_sha256` from the new `FreshnessLedger.integrity_checksum` property (SHA-256 of the canonical
+  ledger payload, the same value stored as `integrity_sha256`). A zero-record anchor must bind the genesis hash.
+- `verify_checkpoint(document, verifier)` checks the exact document shape (four keys, no unknowns, strict duplicate-key
+  rejection at load), `format`, chain version, payload field types/ranges, the key id and the Ed25519 signature;
+  failures raise `CheckpointError` with a reason prefix (`checkpoint_malformed_structure`,
+  `checkpoint_malformed_payload`, `checkpoint_unsupported_format`, `checkpoint_unsupported_audit_chain`,
+  `checkpoint_key_id_mismatch`, `checkpoint_signature_invalid`, ...).
+- `verify_anchor(document, verifier, *, audit, ledger=None)` verifies the signature and then requires the current
+  audit chain to **extend** the anchor: `len(events) >= audit_record_count` (else `audit_rollback_detected`) and, for a
+  non-zero anchor, the `entry_hash` of record `audit_record_count` to equal `audit_head_hash` (else
+  `audit_anchor_mismatch`); chain integrity itself is checked by `AuditLogger.read_events()` (an `AuditIntegrityError`
+  propagates). When the checkpoint binds ledger state, a ledger is required (`ledger_required_for_checkpoint`), and the
+  current ledger must have `last_counter >= ledger_last_counter` (else `ledger_rollback_detected`); if the counters are
+  equal the ledger checksum must equal `ledger_integrity_sha256` (else `ledger_anchor_mismatch`). A ledger advance
+  beyond the anchored counter and audit appends beyond the anchored record are accepted.
+- `write_checkpoint(path, document)` writes atomically (temp + fsync + `os.replace`, parent directory not fsync'd) and
+  `load_checkpoint(path)` reads strictly (duplicate JSON keys rejected). `verify_anchor_file` combines load + verify.
+- **Gate anchoring.** `ReleaseGate(..., audit_anchor_path=..., audit_anchor_verifier=...)` (both or neither; the
+  verifier must be a `Verifier`) makes `self_check` and `recover` call `verify_anchor_file` after the audit chain,
+  key registry and ledger reloads. Any `CheckpointError` or `AuditError` faults the gate with
+  `audit_anchor_failure` (the fault event records the detail, e.g. `audit_rollback_detected` or
+  `ledger_rollback_detected`), and recovery is refused until the checkpoint, audit file and ledger are repaired.
+  Wiring is opt-in: gates constructed without anchor arguments behave exactly as in 0.5.0. `self_check` appends
+  `self_check_started` before checking the anchor, so a rollback of exactly one record surfaces as
+  `audit_anchor_mismatch` rather than a count shortfall. `gate.audit_anchor_path` exposes the configured path.
+- **Operator key loading and CLI.** `src/pea/keycustody.py` loads checkpoint keys from an environment variable
+  (`load_signer_from_env(key_env=..., password_env=...)`, `load_verifier_from_env(...)`) or a PEM file
+  (`load_signer_from_file`, `load_verifier_from_file`); on POSIX a private-key file readable/writable by group or
+  others is refused unless `enforce_permissions=False` (Windows ACLs are not inspected). Errors never echo key
+  material or passwords. `run_audit_checkpoint.py create --audit ... --ledger ... --out ...` signs a checkpoint over
+  the current chain/ledger; `run_audit_checkpoint.py verify --checkpoint ... --audit ... [--ledger ...]` verifies it;
+  keys come from `--signing-key-env` / `--signing-key-file` / `--public-key-env` / `--public-key-file` (and optional
+  `--password-env`), defaulting to `PEA_CHECKPOINT_KEY_PEM` / `PEA_CHECKPOINT_PUBLIC_KEY_PEM`. The CLI prints a JSON
+  summary without key material and exits with code 2 on error.
+- **Limits (software-only).** The checkpoint key is software-only and must be kept off the service host for the
+  rollback argument to hold; a local anchor file writable by the same attacker can itself be rolled back or replaced
+  together with the data files; a holder of the checkpoint key can sign any anchor; rollback to exactly the anchored
+  audit position with an identical ledger at the anchored counter is indistinguishable from that state; the anchor
+  binds a point in time, not records written after it. No HSM/secure element, external timestamping, transparency log,
+  hardware anti-rollback or malicious-host resistance.
+
 ### 4.3 Construction and decoding API (`src/pea/protocol.py`)
 
 `EvidenceContext`, `build_evidence_record(batch, health_report, counter, context, key_id, *, timestamp=None,
@@ -349,16 +429,19 @@ duplicate keys, trailing bytes and alternative encodings).
 The freshness ledger (`src/pea/ledger.py`) is unchanged from v0.2. The gate (`src/pea/gate.py`) keeps the v0.2
 state machine, request checks and reason codes with the v0.3 health checks, and in package 0.5.0 additionally
 verifies the audit chain and reloads the key registry during `self_check`/`recover`, authenticates evidence
-through the key registry, and exposes `rotate_key` / `revoke_key` / `remove_key`. In summary:
+through the key registry, and exposes `rotate_key` / `revoke_key` / `remove_key`. In package 0.6.0 a gate constructed
+with `audit_anchor_path` and `audit_anchor_verifier` also verifies the signed audit/ledger checkpoint during
+`self_check`/`recover` (section 4.5). In summary:
 
 - Ledger: one JSON document with an unkeyed SHA-256 integrity checksum, atomic temp+fsync+replace writes, strict
   load validation, freshness predicate `counter > last_counter` and unseen batch/evidence ids; any failure raises
   `LedgerError`; single-writer/one-process only, no rollback resistance against a host with file write access.
 - Gate states: `BOOT -> SELF_CHECK -> WAIT_REQUEST -> CAPTURE_BATCH -> CHECK_HEALTH -> VERIFY_EVIDENCE ->
   CHECK_FRESHNESS_AND_JOB -> RELEASE | DENY -> WAIT_REQUEST`; sticky `FAULT` on ledger commit failure, unexpected
-  internal error, audit failure, audit-chain verification failure, key-registry reload failure or missing trusted
-  key; `recover(token)` only from `FAULT`, and only after the audit chain verifies, the key registry reloads, the
-  ledger reloads and at least one trusted key exists; `reset()` returns to `BOOT` (ignored in `FAULT`); any
+  internal error, audit failure, audit-chain verification failure, key-registry reload failure, missing trusted
+  key or (when configured) audit-anchor verification failure; `recover(token)` only from `FAULT`, and only after the
+  audit chain verifies, the key registry reloads, the ledger reloads, the configured checkpoint verifies against
+  the chain and ledger, and at least one trusted key exists; `reset()` returns to `BOOT` (ignored in `FAULT`); any
   `authorize` before `self_check` is denied.
 - Request checks and reason codes are as listed in v0.2 section 5.3, with the health stage checking the
   `HealthAssessment` type, `report.passed is True`, recomputed digest, report policy id and evidence health
@@ -372,6 +455,10 @@ through the key registry, and exposes `rotate_key` / `revoke_key` / `remove_key`
 - Audit: every gate decision, lifecycle event, fault and key change is appended to the hash-chained audit log
   (section 6); an audit append/verification failure on a denial path adds `audit_log_failed` and latches `FAULT`;
   on the release path the ledger commit already happened, so the batch is burned before the gate faults.
+- Checkpoint anchor: section 4.5. When an anchor is configured, `self_check`/`recover` additionally require the
+  signed checkpoint to verify and the audit chain and ledger to be at or beyond the anchored position; otherwise
+  the gate faults (`audit_anchor_failure`) until the checkpoint, audit file and ledger are repaired. Anchor
+  arguments are optional and default to `None` (no behaviour change for existing callers).
 - `ApprovedRelease` is an immutable Python value object (`payload`, `evidence`, `signature`, `gate_id`); this is
   an API contract, not a memory-protection or DMA boundary.
 
@@ -382,7 +469,7 @@ methods within one process: `reset()` cannot interleave with an in-flight `autho
 transaction is modelled and tested as the process dying at a boundary (the `SystemExit` / `KeyboardInterrupt` path
 is not caught by the gate) followed by a fresh `ReleaseGate`, `FreshnessLedger` and (where applicable)
 `KeyRegistry`/`AuditLogger` over the same files (`tests/test_restart_semantics.py`, `tests/test_key_lifecycle.py`,
-`tests/test_audit_integrity.py`).
+`tests/test_audit_integrity.py`, `tests/test_audit_anchor.py`).
 
 | Boundary / event | Persistent state | After restart or recovery | Client-visible effect |
 |---|---|---|---|
@@ -392,11 +479,12 @@ is not caught by the gate) followed by a fresh `ReleaseGate`, `FreshnessLedger` 
 | Crash after ledger commit during the `"released"` audit append, leaving a partial last line | Ledger committed; the audit file does not verify | `self_check` faults (`audit_integrity_failure`); `recover` is refused until the partial fragment is removed or the file restored; after repair, token recovery reloads the committed ledger and starts | No release returned to the caller; batch burned; service blocked until the audit file is repaired |
 | Handled `OSError` while writing the ledger | Temp file removed; old ledger intact; gate latches `FAULT` | `recover(token)` reloads the valid old ledger; uncommitted request may then be retried | Denied `ledger_commit_failed`; no release |
 | Corrupt, truncated, schema-invalid or checksum-failing ledger at boot | Ledger unreadable; `self_check()` fails and latches `FAULT` | `recover(token)` fails until the ledger is repaired; then token + valid reload restore service | All requests denied `gate_faulted` until recovery |
-| Clean restart (no crash) | Ledger, key registry and audit chain as committed | `self_check()` verifies the audit chain, reloads the key registry and the ledger; replay denied | Normal service |
+| Clean restart (no crash) | Ledger, key registry, audit chain and (if configured) signed checkpoint as committed | `self_check()` verifies the audit chain, reloads the key registry and the ledger, and verifies the configured checkpoint anchor; replay denied | Normal service |
 | Key rotation/revocation/removal persisted in the keyring file, then restart | Keyring file atomically replaced (temp+fsync+replace) before the in-memory update; the audit event is appended afterwards | A fresh gate/consumer loading the keyring file sees the new statuses; `self_check`/`recover` reload the file before service | Retired keys still verify; revoked/removed keys are denied; freshness state is not reset |
 | Crash before the keyring `os.replace`, or corrupt/missing keyring at boot | Old keyring intact (if replace not reached) or the keyring is unreadable | `self_check` faults (`key_registry_unavailable`); `recover` is refused until the keyring is repaired; a failed reload leaves the previous in-memory registry unchanged; after repair, token + valid reload restore service | Requests denied `gate_faulted`; ledger unaffected |
 | Runtime key change via a shared registry object | In-memory registry updated (and the keyring file if path-backed); audit event appended | Applies immediately at the next verification on the same gate/consumer; if the audit append fails the gate latches `FAULT` after the registry change | Evidence from a revoked key denied `key_revoked`; removed key denied `key_unavailable`; no freshness consumed |
 | Tampered audit chain at boot (edited/inserted/deleted/reordered record, blank or partial line, missing trailing newline, duplicate JSON key) | Audit JSONL on disk invalid | `self_check` verifies the chain and faults (`audit_integrity_failure`); `recover` is refused until the audit file is repaired/restored | Gate refuses service (`gate_faulted`) |
+| Audit tail truncated/rewritten below a configured checkpoint, or ledger rolled back / substituted below or at the anchored counter, at boot | Signed checkpoint valid (or forged/missing) but the chain or ledger no longer extends it | `self_check` verifies audit chain and reloads ledger, then the anchor check fails (`audit_anchor_failure`, detail e.g. `audit_rollback_detected`, `audit_anchor_mismatch`, `ledger_rollback_detected`, `ledger_anchor_mismatch`, `checkpoint_signature_invalid`); `recover` is refused until the original checkpoint, audit file and ledger are restored; after restoration token recovery succeeds and freshness state is reloaded from the restored ledger | Gate refuses service (`gate_faulted`); rollback is detected relative to the anchored position; no release under the rolled-back state |
 | Audit chain tampered at runtime after a successful `self_check` | Audit file modified out-of-band | The next append re-reads and verifies the chain, fails, and the gate latches `FAULT`; on the release path the ledger commit has already happened, so the batch is burned; on a denial path the decision carries `audit_log_failed` | Denied; further requests `gate_faulted` until the audit file is repaired + token recovery |
 | `reset()` in a non-`FAULT` state | Ledger, key registry and audit chain unchanged (a reset event is appended) | State becomes `BOOT`; `authorize` is denied `self_check_required` until `self_check()` succeeds | No release before self-check |
 | `reset()` in `FAULT` | Unchanged | `FAULT` is sticky; only `recover(token)` with a valid audit chain, key registry and ledger leaves it | Denied `gate_faulted` |
@@ -408,38 +496,49 @@ behaviour under sudden power loss (as opposed to a process crash). The table def
 model; guaranteed power-loss durability, atomic cross-file transactions and rollback resistance require protected
 non-volatile storage and are Variant B/C work. The audit log is flushed per record but not fsync'd and is not
 authoritative for freshness. Its hash chain detects local edits, insertions, deletions, reorders and partial
-trailing lines on load, but it is unkeyed (a writer with file access can recompute it) and tail truncation is only
-detectable if the head hash is anchored externally (`AuditLogger.verify()` returns the current head for that
-purpose). There is no cross-file transaction: a crash can leave a key-lifecycle change or a ledger commit
-persisted while its audit event is missing.
+trailing lines on load, but it is unkeyed (a writer with file access can recompute it). Tail truncation and ledger
+rollback are detected **relative to a configured signed checkpoint** (section 4.5): with `audit_anchor_path` and
+`audit_anchor_verifier`, `self_check`/`recover` fault (`audit_anchor_failure`) when the chain or ledger falls below
+or diverges from the anchored position. That anchor is itself a local software-signed file: an attacker who can
+rewrite the checkpoint together with the audit/ledger files (or who holds the checkpoint key) is not detected, and
+state rolled back to exactly the anchored position is indistinguishable from that state. There is no cross-file
+transaction: a crash can leave a key-lifecycle change or a ledger commit persisted while its audit event is
+missing, and a checkpoint taken after that may bind the gap; the anchor does not repair or prove completeness.
 
 ### 5.2 Adversarial evaluation harness and report
 
 `src/pea/adversarial.py` (`run_suite`) and `run_adversarial_suite.py` consolidate the negative-path scenarios into
-a repeatable, seeded software evaluation. The 33 scenarios cover E7 replay (same gate, fresh gate/restart, reset +
+a repeatable, seeded software evaluation. The 35 scenarios cover E7 replay (same gate, fresh gate/restart, reset +
 self-check, fault recovery, reused counter, stale lower counter), E8 modification/substitution/signature/key
 attacks, E9 cross-job reuse, E10 health-policy spoof/downgrade and signed failed health report, E12 malformed
 inputs/unapproved configuration/calibration/policy version, five software key-lifecycle scenarios (runtime
 revocation of the active key, runtime removal of the active key, retired-key verification after rotation,
 revocation of a retired key, consumer rejection after revocation), an E11/E12 tampered-audit-chain scenario
 (edited record -> boot self-check faults -> recovery refused -> repaired -> recovery succeeds and a fresh bundle is
-accepted), and consumer-boundary rejections. Every trial uses a fresh synthetic batch, fresh temporary
-ledger/gate/keyring, and test-only keys; a trial counts as blocked only when the attack is denied without an
-exception **and** the scenario invariant holds (for example, no freshness state consumed on denial and the untouched
-valid bundle still accepted). The report gives per-scenario counts, observed reason codes and exact one-sided 95%
-Clopper-Pearson lower bounds.
+accepted), two E11/E12 signed-checkpoint scenarios (`E11_audit_checkpoint_blocks_audit_tail_tampering`: audit tail
+truncated two or more records, truncated by one record, or rewritten to the anchored length with a different head;
+`E11_audit_checkpoint_blocks_ledger_rollback_and_forgery`: ledger rolled back to an earlier counter, replaced by a
+valid alternate ledger at the anchored counter, or checkpoint signature forged; each boot self-check faults with
+`audit_anchor_failure`, recovery is refused until the original files are restored, and a fresh higher-counter
+bundle is then accepted), and consumer-boundary rejections. Every trial uses a fresh synthetic batch, fresh
+temporary ledger/gate/keyring/audit/checkpoint, and test-only keys; a trial counts as blocked only when the attack
+is denied without an exception **and** the scenario invariant holds (for example, no freshness state consumed on
+denial and the untouched valid bundle still accepted). The report gives per-scenario counts, observed reason codes
+and exact one-sided 95% Clopper-Pearson lower bounds.
 
-The packaged run at package `0.5.0` (`python run_adversarial_suite.py --repetitions 100 --seed 20261231`) executed
-3,300 trials (33 scenarios x 100 repetitions), all 3,300 blocked, overall one-sided 95% lower bound 0.9991
+The packaged run at package `0.6.0` (`python run_adversarial_suite.py --repetitions 100 --seed 20261231`) executed
+3,500 trials (35 scenarios x 100 repetitions), all 3,500 blocked, overall one-sided 95% lower bound 0.9991
 (per-scenario 0.9705); full output is in `experiments/reports/ADVERSARIAL_TEST_REPORT.md` and
 `experiments/reports/adversarial_suite_seed20261231.json`. These are finite software trials on deterministic
-synthetic bytes with test keys, a local software key registry, a local hash-chained audit file and a local ledger.
-They are not a formal proof, not a hardware or physical result, and do not cover a malicious host, ledger or
-keyring rollback (the checksums are unkeyed), direct re-submission of a captured `ApprovedRelease` to the stateless
-consumer, protected key storage, signed audit checkpoints, or power-loss timing. Audit-chain unit tests
-(`tests/test_audit_integrity.py`) additionally cover edit/insert/reorder/blank/partial/duplicate-key/trailing-newline
-tampering, tamper at boot and at runtime, and post-commit audit failure; they are not part of the 3,300 seeded
-trials.
+synthetic bytes with test keys, a local software key registry, a local hash-chained audit file, a local signed
+checkpoint file and a local ledger. They are not a formal proof, not a hardware or physical result, and do not
+cover a malicious host, keyring rollback (the checksum is unkeyed), rollback to exactly the anchored position, a
+compromised checkpoint key or a simultaneous rewrite of checkpoint and data files with a re-signed checkpoint,
+direct re-submission of a captured `ApprovedRelease` to the stateless consumer, protected key storage, or power-loss
+timing. Audit-chain unit tests (`tests/test_audit_integrity.py`) and checkpoint tests
+(`tests/test_audit_anchor.py`) additionally cover edit/insert/reorder/blank/partial/duplicate-key/trailing-newline
+tampering, tamper at boot and at runtime, post-commit audit failure, checkpoint document tampering, rollback and
+ledger binding, operator key loading and the CLI; the 26 checkpoint tests are not part of the 3,500 seeded trials.
 
 ## 6. Consumers, key lifecycle and audit
 
@@ -464,21 +563,28 @@ trials.
   mismatch, entry-hash mismatch or a non-object record; `verify()` returns `(record_count, head_hash)`.
   `ReleaseGate.self_check()` and `recover()` call `verify()` and fault on failure, and every gate audit failure path
   latches `FAULT`. Limits: the chain is unkeyed (a file writer can edit a record and recompute the whole chain), it
-  is single-writer, tail truncation is undetectable without anchoring the head hash externally, and a crash may
-  drop the last complete record (the chain cannot prove completeness). It is not consulted for freshness and does
-  not replace the ledger. No signed checkpoints or external anchoring are implemented.
+  is single-writer, tail truncation is undetectable unless a signed checkpoint is configured as an anchor, and a
+  crash may drop the last complete record (the chain cannot prove completeness). It is not consulted for freshness
+  and does not replace the ledger.
+- `src/pea/checkpoint.py` (package 0.6.0) provides the local software-signed checkpoint anchor described in section
+  4.5, with `src/pea/keycustody.py` for environment/PEM key loading and `run_audit_checkpoint.py` as operator CLI.
+  A gate configured with `audit_anchor_path`/`audit_anchor_verifier` verifies the checkpoint in
+  `self_check`/`recover` and faults (`audit_anchor_failure`) on rollback below the anchored audit/ledger position,
+  divergence at the anchored position, or a missing, malformed or badly signed checkpoint. Limits: the checkpoint
+  key and file are software-only and local; external timestamping, transparency logs, HSM key custody and hardware
+  anti-rollback are not implemented.
 
 ## 7. Invariants and verification status
 
 | ID | Property (plan §3.4) | Software implementation | Status in this prototype |
 |---|---|---|---|
 | I1 | release → health passed ∧ envelope passed | `CHECK_HEALTH` requires a consistent `HealthAssessment` with `passed=True`, matching policy id and digest; passing requires batch, RCT/APT and envelope checks with no reasons | **Tested in software** on synthetic/simulated data; envelope limits and RCT/APT parameters are demonstration values; RTL/formal and physical validation pending |
-| I2 | release → valid evidence signature | Ed25519 verify fail-closed; untrusted key rejected; malformed signature never raises; key registry verifies active/retired keys and denies revoked (`key_revoked`) / removed (`key_unavailable`) keys at gate and consumer; runtime rotation/revocation/removal tested | **Tested in software** on synthetic data (unit tests + E12 adversarial scenarios); assumptions: `cryptography`/OpenSSL Ed25519 correctness and key secrecy, trusted host and keyring file; key registry persistence is software-only with an unkeyed checksum; formal contract and hardware key custody pending |
+| I2 | release → valid evidence signature | Ed25519 verify fail-closed; untrusted key rejected; malformed signature never raises; key registry verifies active/retired keys and denies revoked (`key_revoked`) / removed (`key_unavailable`) keys at gate and consumer; runtime rotation/revocation/removal tested; the separate checkpoint key signs audit/ledger anchors only | **Tested in software** on synthetic data (unit tests + E12 adversarial scenarios + checkpoint tests); assumptions: `cryptography`/OpenSSL Ed25519 correctness and key secrecy, trusted host and keyring file; key registry persistence is software-only with an unkeyed checksum; formal contract and hardware key custody pending |
 | I3 | release → digest matches | payload SHA-256 and length compared in constant time; consumer re-checks | **Tested in software**; hardware buffer ownership not addressed |
 | I4 | release → job binding | evidence job equals batch job and expected job | **Tested in software**; RTL formal pending |
-| I5 | consumed counter/evidence is never accepted again | strict counter + consumed batch/evidence IDs in a persisted JSON ledger; survives gate restart, simulated crash boundaries and key-lifecycle changes (rotation/revocation/removal do not reset freshness) | **Tested in software for one host/process, restarts and simulated process crashes** before/after atomic ledger replace (`tests/test_restart_semantics.py`): a crash before replace leaves the request unconsumed; a crash after replace burns the batch and replay is denied; a key-lifecycle denial consumes no freshness state and a rotation preserves the counter; no double release in the tested model. **Residual:** not rollback-resistant against a host that rewrites ledger + unkeyed checksum; no directory fsync, so sudden power-loss durability is not guaranteed; not multi-process safe |
-| I6 | after reset, no release before self-test and state recovery | `reset()` → `BOOT`; `authorize` before `self_check` denied; corrupt/checksum-failing ledger, tampered audit chain or corrupt/missing key registry at boot → `FAULT`; recovery requires token and valid audit/keyring/ledger reloads; reset preserves the ledger, keyring and audit chain | **Tested in software** including restart/reset, ledger checksum-failure, tampered-audit and corrupt-keyring tests; true power-loss reset timing and RTL semantics pending |
-| I7 | fault state blocks output until authorised recovery | sticky `FAULT` on commit failure, internal error, audit failure/tamper, key-registry reload failure, missing trusted key or boot validation failure; `recover` only from `FAULT` with token, a verifying audit chain, a valid key registry with at least one trusted key, and a valid ledger | **Tested in software** (write `OSError`, commit failure, corrupt ledger, internal error, audit failure at boot/runtime, partial audit line after crash, no trusted keys, corrupt keyring; wrong token refused; recovery refused while audit/keyring/ledger invalid and succeeds after repair); RTL formal pending |
+| I5 | consumed counter/evidence is never accepted again | strict counter + consumed batch/evidence IDs in a persisted JSON ledger; survives gate restart, simulated crash boundaries and key-lifecycle changes (rotation/revocation/removal do not reset freshness) | **Tested in software for one host/process, restarts and simulated process crashes** before/after atomic ledger replace (`tests/test_restart_semantics.py`): a crash before replace leaves the request unconsumed; a crash after replace burns the batch and replay is denied; a key-lifecycle denial consumes no freshness state and a rotation preserves the counter; no double release in the tested model. **Residual:** the ledger itself is not rollback-resistant against a host that rewrites the ledger + unkeyed checksum; a configured signed checkpoint detects ledger rollback below the anchored counter and checksum mismatch at that counter (tested in `tests/test_audit_anchor.py` and `E11_audit_checkpoint_blocks_ledger_rollback_and_forgery`), but not rollback to the anchored state itself or an attacker holding the checkpoint key; no directory fsync, so sudden power-loss durability is not guaranteed; not multi-process safe |
+| I6 | after reset, no release before self-test and state recovery | `reset()` → `BOOT`; `authorize` before `self_check` denied; corrupt/checksum-failing ledger, tampered audit chain, corrupt/missing key registry or (when configured) a failing checkpoint anchor at boot → `FAULT`; recovery requires token and valid audit/keyring/ledger reloads plus a verifying configured checkpoint; reset preserves the ledger, keyring and audit chain | **Tested in software** including restart/reset, ledger checksum-failure, tampered-audit, corrupt-keyring and checkpoint rollback/forgery tests; true power-loss reset timing and RTL semantics pending |
+| I7 | fault state blocks output until authorised recovery | sticky `FAULT` on commit failure, internal error, audit failure/tamper, key-registry reload failure, missing trusted key, audit-anchor verification failure or boot validation failure; `recover` only from `FAULT` with token, a verifying audit chain, a valid key registry with at least one trusted key, a valid ledger and (when configured) a verifying checkpoint anchor | **Tested in software** (write `OSError`, commit failure, corrupt ledger, internal error, audit failure at boot/runtime, partial audit line after crash, no trusted keys, corrupt keyring, audit/ledger rollback or forged checkpoint below a configured anchor; wrong token refused; recovery refused while audit/keyring/ledger/anchor invalid and succeeds after repair); RTL formal pending |
 | I8 | released bytes = bytes covered by verified digest | payload copied to immutable `bytes`; digest verified in gate and re-verified by consumer | **Partial only**; no TOCTOU-safe buffer ownership or DMA protection — requires Variant B/C hardware (WP6) |
 
 Nothing in this table is a formal proof. Machine-checked properties on RTL (SymbiYosys/SMT) remain WP6 and must
@@ -490,11 +596,12 @@ Run from the repository root (Python 3.11+):
 
 ```bash
 python -m pip install -e ".[dev]"        # cryptography, cbor2, python-docx, pytest
-python -m unittest discover -s tests -v  # 148 tests; 3 Qiskit tests skipped unless installed
+python -m unittest discover -s tests -v  # 174 tests; 3 Qiskit tests skipped unless installed
 python -m pip install -e ".[qiskit]"     # optional: enables QiskitWorkflowConsumer tests
 python run_demo.py                       # legacy MVP demo (HMAC, in-memory state)
-python run_protocol_demo.py              # protocol v0.3 demo incl. health faults, key lifecycle and chained audit
-python run_adversarial_suite.py          # 33 scenarios x 100 trials (synthetic, software only)
+python run_protocol_demo.py              # protocol v0.3 demo incl. health faults, key lifecycle, chained audit and signed checkpoint
+python run_adversarial_suite.py          # 35 scenarios x 100 trials (synthetic, software only)
+python run_audit_checkpoint.py --help    # operator CLI: create/verify signed audit+ledger checkpoints (keys from env/PEM)
 ```
 
 Test files: `tests/test_pipeline.py` (legacy MVP, 16), `tests/test_protocol.py` (keys, canonical CBOR,
@@ -509,8 +616,14 @@ transitions, persistent file validation and tamper/duplicate-key rejection, fail
 consumer integration, live registry reload on self-check/recover, retired-only service, fault-state refusal),
 `tests/test_audit_integrity.py` (genesis/sequence/prev-hash/entry-hash chain, cross-instance append, edit /
 delete / reorder / blank / partial / duplicate-key / missing-newline tamper detection, reserved fields, tail
-truncation limit, boot and runtime tamper, post-commit audit failure and repair), and `tests/test_adversarial.py`
-(harness coverage, reason codes, determinism, accounting of failing/raising trials and argument validation).
+truncation limit, boot and runtime tamper, post-commit audit failure and repair),
+`tests/test_audit_anchor.py` (26 tests: checkpoint sign/verify round-trip and deterministic signatures, argument and
+malformed-document rejection, atomic write failure, rollback/divergence detection against the audit chain, ledger
+counter/checksum binding and rollback, gate anchoring at `self_check`/`recover` and fault reason ordering, key
+loading from environment/PEM including encrypted keys, error/secret redaction, POSIX permission refusal when
+applicable, and the `run_audit_checkpoint.py` CLI including a subprocess run), and `tests/test_adversarial.py`
+(35-scenario harness coverage, reason codes, determinism, accounting of failing/raising trials and argument
+validation).
 
 The generated report `experiments/reports/ADVERSARIAL_TEST_REPORT.md` plus the tests above are the evidence for the
 status column in section 7 and for T5-T7, T9-T12 in the threat model; see also the coverage column in
@@ -527,7 +640,9 @@ not formal proofs, hardware results or physical experiments.
    the host process; a malicious host can sign arbitrary evidence, fabricate telemetry or edit the registry/audit
    files. Host-adversary claims require Variant B/C.
 3. **Ledger rollback, concurrency and power loss.** Plain SHA-256 checksum, single-writer, no anti-rollback
-   storage. A host with file-write access can roll back state. Process-crash/restart boundaries are tested, but the
+   storage. A host with file-write access can roll back state; a configured signed checkpoint detects ledger/audit
+   rollback *below the anchored position* (and ledger checksum mismatch at the anchored counter), but the anchor is
+   a local software-signed file with the limits in item 7 below. Process-crash/restart boundaries are tested, but the
    parent directory is not fsync'd and sudden power-loss durability is not guaranteed. Do not present I5 as a
    hardware-backed guarantee.
 4. **TOCTOU / I8** is not enforced at a hardware data boundary; only a Python immutable-bytes contract exists.
@@ -540,20 +655,26 @@ not formal proofs, hardware results or physical experiments.
    revocation, multi-writer coordination or post-quantum migration; runtime changes are visible only to instances
    sharing the registry object (or after restart/recovery reload), and revocation does not erase already-released
    evidence. Protected key custody and revocation remain Variant B/C work.
-7. **Audit chain is tamper-evident only against local inconsistency.** The JSONL hash chain (`pea-audit-chain/0.1`)
-   uses an unkeyed SHA-256 and is not fsync'd per append; a writer with file access can recompute the chain, tail
-   truncation is undetectable without external anchoring of the head hash, and a crash can drop the last complete
-   record without breaking the chain. It is not consulted for freshness. No signed checkpoints or external
-   anchoring are implemented.
+7. **Audit chain is tamper-evident only against local inconsistency; checkpoints are local software anchors.** The
+   JSONL hash chain (`pea-audit-chain/0.1`) uses an unkeyed SHA-256 and is not fsync'd per append; a writer with
+   file access can recompute the chain, and a crash can drop the last complete record without breaking the chain.
+   It is not consulted for freshness. Signed checkpoints (`pea-audit-checkpoint/0.1`) let a gate detect audit tail
+   truncation/rewriting and ledger rollback relative to a configured anchor, but the checkpoint key and anchor file
+   are software-only and local: an attacker who can rewrite the anchor together with the data files, or who holds
+   the checkpoint signing key, is not detected; rollback to exactly the anchored state is indistinguishable from
+   that state; the anchor binds a point in time, not later records; and external timestamping, transparency logs,
+   HSM/secure-element key custody and hardware anti-rollback are not implemented.
 8. **Qiskit consumer** demonstrates workflow integration on the `StatevectorSampler` simulator only; counts are
    seeded from the (synthetic) payload digest and are not random or quantum.
 9. **Fault generator coverage** is limited to the E0/E2-E6 synthetic/simulated cases in section 2.6; sample
    reordering, timing jitter and physical drift are not covered; no physical experiment has been run.
-10. **Adversarial harness scope.** The 3,300-trial report covers the 33 listed software scenarios on synthetic data
-    with test keys, a local software key registry, a local hash-chained audit file and a local ledger. It does not
-    cover keyring file tampering/rollback, ledger rollback, audit tail truncation, malicious-host bypass, direct
-    consumer replay of a captured release, hardware/RTL faults or power-loss timing. Its counts are finite test
-    evidence, not a proof.
+10. **Adversarial harness scope.** The 3,500-trial report covers the 35 listed software scenarios on synthetic data
+    with test keys, a local software key registry, a local hash-chained audit file, a local signed checkpoint file
+    and a local ledger. Checkpoint scenarios assume an attacker who can modify the audit, ledger or checkpoint files
+    but not the checkpoint signing key; they do not cover keyring file tampering/rollback, rollback to exactly the
+    anchored state, a compromised checkpoint key, a re-signed checkpoint over rewritten data, malicious-host bypass,
+    direct consumer replay of a captured release, hardware/RTL faults or power-loss timing. Its counts are finite
+    test evidence, not a proof.
 11. **Formal verification** (I1-I8) and FPGA/SoC implementation are not started; Gate G3 software evidence is
     assembled for review, and G4-G6 remain open.
 
@@ -564,10 +685,11 @@ not formal proofs, hardware results or physical experiments.
    entropy assessment; freeze the analysis plan before held-out data. Bump `policy_id` / `health_policy_id` with
    any change.
 2. **Key-management and audit hardening (WP4/WP5).** Move signing keys out of TEST-ONLY process memory into the
-   lab key procedure (file/environment secret with restricted permissions or a secure element/HSM), anchor the
-   audit head hash externally or with signed checkpoints, define operator rotation/revocation procedures and
-   multi-writer/recovery rules, and test audit/keyring rollback and key compromise scenarios. The package 0.5.0
-   registry and hash chain are local software mechanisms, not protected key storage or a trusted audit anchor.
+   lab key procedure (file/environment secret with restricted permissions or a secure element/HSM), keep the
+   checkpoint key off the service host or publish checkpoints to an external timestamp/transparency service,
+   define operator rotation/revocation procedures and multi-writer/recovery rules, and test audit/keyring rollback
+   and key compromise scenarios. The package 0.5.0 registry/hash chain and package 0.6.0 local signed checkpoint
+   are software mechanisms, not protected key storage or an externally protected audit anchor.
 3. **Variant B/C boundary (WP6).** Protected key + hardware/SoC gate that owns the payload buffer, enforces
    commit-then-release semantics and provides rollback-resistant, power-loss-durable counter storage. Only then
    revisit I5-I8 as hardware claims.
@@ -584,3 +706,11 @@ Completed in the package `0.5.0` increment: software key-lifecycle registry (rot
 shared gate/consumer enforcement; optional atomic persistence; reload on self-check/recover) and hash-chained audit
 log with startup/recovery verification and tamper tests; adversarial report regenerated (33 scenarios x 100 trials,
 3,300/3,300 blocked, overall one-sided 95% lower bound 0.9991, per-scenario 0.9705).
+
+Completed in the package `0.6.0` increment: software-signed audit/ledger checkpoints (`pea-audit-checkpoint/0.1`)
+with structure/signature verification, chain-extension and ledger-binding checks, atomic write and strict load;
+optional gate anchoring (`audit_anchor_path`/`audit_anchor_verifier`, `audit_anchor_failure` on fault); operator
+key loading from environment/PEM and `run_audit_checkpoint.py create|verify`; `run_protocol_demo.py` section [11];
+tests `tests/test_audit_anchor.py` (26 tests, 1 POSIX-only skipped on Windows); adversarial report regenerated
+(35 scenarios x 100 trials, 3,500/3,500 blocked, overall one-sided 95% lower bound 0.9991, per-scenario 0.9705).
+Wire protocol remains v0.3.

@@ -5,7 +5,9 @@ Covers the attack scenarios mapped to E7-E11 and E12 of
 restart, after reset, after fault recovery, counter reuse/staleness), batch
 and evidence modification, signature/key attacks, health-report substitution,
 cross-job reuse, malformed inputs, unapproved policy/configuration, software
-key rotation/revocation/runtime removal and a tampered audit chain.
+key rotation/revocation/runtime removal, a tampered audit chain and signed
+audit/ledger checkpoints (tail rollback, ledger rollback and checkpoint
+forgery).
 
 Every trial runs against a fresh synthetic batch, a fresh temporary ledger and
 a fresh gate instance; a scenario "passes" only when the attack is denied and
@@ -13,8 +15,9 @@ the scenario's stated invariants hold (for example that a policy denial
 consumed no freshness state and the untouched valid bundle is still accepted).
 
 Scope and claim boundary: software only, on deterministic synthetic bytes with
-a test key, a local software key registry, a hash-chained local audit log and
-a local JSON ledger. These counts support the Gate G3 review;
+a test key, a local software key registry, a hash-chained local audit log, a
+local JSON ledger and a local signed checkpoint file. These counts support the
+Gate G3 review;
 they are not a formal proof, not a hardware result and not a physical
 experiment. The consumer is stateless by design in this prototype: replay
 resistance applies to gate-mediated delivery, not to direct re-submission of a
@@ -22,6 +25,7 @@ captured ``ApprovedRelease`` object to a consumer (documented limitation).
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import random
@@ -32,6 +36,7 @@ from typing import Callable
 from unittest.mock import patch
 
 from .audit import AuditLogger
+from .checkpoint import load_checkpoint, sign_checkpoint, write_checkpoint
 from .consumer import MockVerifiedConsumer
 from .gate import Decision, GateState, ReleaseGate
 from .health import HealthReport, assess_batch
@@ -84,12 +89,21 @@ class Bundle:
 class TrialContext:
     """Per-trial fixture factory (unique synthetic batches and ledger files)."""
 
-    def __init__(self, root: Path, index: int, seed: int, signer: Signer, attacker: Signer):
+    def __init__(
+        self,
+        root: Path,
+        index: int,
+        seed: int,
+        signer: Signer,
+        attacker: Signer,
+        checkpoint_signer: Signer | None = None,
+    ):
         self.root = root
         self.index = index
         self.seed = seed
         self.signer = signer
         self.attacker = attacker
+        self.checkpoint_signer = checkpoint_signer or Signer.generate()
         self._source = SyntheticSource(seed=(seed * 1_000_003 + index * 7919) % (2**32))
         self._acquires = 0
 
@@ -745,6 +759,157 @@ def _tampered_audit_faults_gate(ctx: TrialContext) -> TrialOutcome:
     return TrialOutcome(ok, ("audit_integrity_failure",))
 
 
+@dataclass(frozen=True)
+class _AnchorFixture:
+    """A gate state anchored by a signed checkpoint (audit chain + ledger)."""
+
+    registry: KeyRegistry
+    ledger_path: Path
+    audit_path: Path
+    anchor_path: Path
+    anchor_signer: Signer
+    anchored_record_count: int
+    full_audit: bytes
+    full_ledger: bytes
+    ledger_at_counter_1: bytes
+    checkpoint_bytes: bytes
+
+    def gate(self, *, anchored: bool, load_on_init: bool = True) -> ReleaseGate:
+        kwargs = {}
+        if anchored:
+            kwargs["audit_anchor_path"] = self.anchor_path
+            kwargs["audit_anchor_verifier"] = self.anchor_signer.verifier()
+        return ReleaseGate(
+            self.registry,
+            FreshnessLedger(self.ledger_path, load_on_init=load_on_init),
+            approved_policy_version=POLICY,
+            approved_configuration_ids={CONFIG_ID},
+            approved_calibration_ids={CALIBRATION_ID},
+            gate_id="pea-gate-adversarial",
+            recovery_token=RECOVERY_TOKEN,
+            audit_logger=AuditLogger(self.audit_path),
+            **kwargs,
+        )
+
+    def restore(self) -> None:
+        self.audit_path.write_bytes(self.full_audit)
+        self.ledger_path.write_bytes(self.full_ledger)
+        self.anchor_path.write_bytes(self.checkpoint_bytes)
+
+
+def _anchored_fixture(ctx: TrialContext, name: str) -> _AnchorFixture:
+    registry = KeyRegistry(ctx.root / f"{name}.keys.json")
+    registry.register_active(ctx.signer.verifier())
+    ledger_path = ctx.root / f"{name}.json"
+    audit_path = ctx.root / f"{name}.audit.jsonl"
+    anchor_path = ctx.root / f"{name}.checkpoint.json"
+    anchor_signer = ctx.checkpoint_signer
+    gate = ReleaseGate(
+        registry,
+        FreshnessLedger(ledger_path),
+        approved_policy_version=POLICY,
+        approved_configuration_ids={CONFIG_ID},
+        approved_calibration_ids={CALIBRATION_ID},
+        gate_id="pea-gate-adversarial",
+        recovery_token=RECOVERY_TOKEN,
+        audit_logger=AuditLogger(audit_path),
+    )
+    if not gate.self_check():
+        raise AssertionError("gate self_check failed during anchor fixture setup")
+    if not ctx.bundle("job-anchor", counter=1).authorize(gate).accepted:
+        raise AssertionError("first anchored bundle was not accepted during setup")
+    ledger_at_counter_1 = ledger_path.read_bytes()
+    if not ctx.bundle("job-anchor", counter=2).authorize(gate).accepted:
+        raise AssertionError("second anchored bundle was not accepted during setup")
+    events = AuditLogger(audit_path).read_events()
+    ledger = FreshnessLedger(ledger_path)
+    document = sign_checkpoint(
+        anchor_signer,
+        audit_record_count=len(events),
+        audit_head_hash=events[-1]["entry_hash"],
+        ledger_last_counter=ledger.last_counter,
+        ledger_integrity_sha256=ledger.integrity_checksum,
+    )
+    write_checkpoint(anchor_path, document)
+    return _AnchorFixture(
+        registry=registry,
+        ledger_path=ledger_path,
+        audit_path=audit_path,
+        anchor_path=anchor_path,
+        anchor_signer=anchor_signer,
+        anchored_record_count=len(events),
+        full_audit=audit_path.read_bytes(),
+        full_ledger=ledger_path.read_bytes(),
+        ledger_at_counter_1=ledger_at_counter_1,
+        checkpoint_bytes=anchor_path.read_bytes(),
+    )
+
+
+def _expect_anchor_fault_and_recover(ctx: TrialContext, fixture: _AnchorFixture, expected_detail: str) -> TrialOutcome:
+    boot = fixture.gate(anchored=True, load_on_init=False)
+    if boot.self_check() or boot.state is not GateState.FAULT:
+        return TrialOutcome(False, ("setup_anchored_tampering_accepted",))
+    fault = AuditLogger(fixture.audit_path).read_events()[-1]
+    if (fault.get("event"), fault.get("reason")) != ("fault", "audit_anchor_failure"):
+        return TrialOutcome(False, ("setup_anchor_fault_not_recorded",), str(fault))
+    if expected_detail not in str(fault.get("detail", "")):
+        return TrialOutcome(False, ("setup_anchor_detail_mismatch",), str(fault))
+    if boot.recover(RECOVERY_TOKEN) or boot.state is not GateState.FAULT:
+        return TrialOutcome(False, ("setup_tampered_state_recovered",))
+    denied = ctx.bundle("job-anchor", counter=3).authorize(boot)
+    if denied.accepted or denied.reasons != ("gate_faulted",):
+        return TrialOutcome(False, ("setup_faulted_gate_not_closed",) + denied.reasons)
+    fixture.restore()
+    if not boot.recover(RECOVERY_TOKEN) or boot.state is not GateState.WAIT_REQUEST:
+        return TrialOutcome(False, ("setup_restore_recovery_failed",))
+    accepted = ctx.bundle("job-anchor", counter=3).authorize(boot)
+    if not (accepted.accepted and boot.last_counter == 3 and boot.state is GateState.WAIT_REQUEST):
+        return TrialOutcome(False, ("setup_post_restore_authorize_failed",) + accepted.reasons)
+    if AuditLogger(fixture.audit_path).verify()[0] <= fixture.anchored_record_count:
+        return TrialOutcome(False, ("setup_audit_not_extended",))
+    return TrialOutcome(True, ("audit_anchor_failure",))
+
+
+def _audit_checkpoint_blocks_audit_tail_tampering(ctx: TrialContext) -> TrialOutcome:
+    fixture = _anchored_fixture(ctx, "audit-anchor")
+    variant = ctx.index % 3
+    lines = fixture.full_audit.decode("utf-8").splitlines()
+    count = fixture.anchored_record_count
+    if variant == 0:
+        # Drop at least two records from the tail: detected as a record-count shortfall.
+        fixture.audit_path.write_text("\n".join(lines[: max(0, count - 2)]) + "\n", encoding="utf-8")
+        expected = "audit_rollback_detected"
+    else:
+        # Drop one record (the gate then appends self_check_started, so the anchored slot
+        # holds a different hash) or replace it with a validly chained substitute record.
+        fixture.audit_path.write_text("\n".join(lines[: count - 1]) + "\n", encoding="utf-8")
+        expected = "audit_anchor_mismatch"
+        if variant == 2:
+            AuditLogger(fixture.audit_path).log("substituted-record")
+    return _expect_anchor_fault_and_recover(ctx, fixture, expected)
+
+
+def _audit_checkpoint_blocks_ledger_rollback_and_forgery(ctx: TrialContext) -> TrialOutcome:
+    fixture = _anchored_fixture(ctx, "ledger-anchor")
+    variant = ctx.index % 3
+    if variant == 0:
+        fixture.ledger_path.write_bytes(fixture.ledger_at_counter_1)
+        expected = "ledger_rollback_detected"
+    elif variant == 1:
+        alternate = FreshnessLedger(ctx.root / "alternate-ledger.json")
+        alternate.commit(1, batch_id="alternate-batch-1", evidence_id_hex="aa" * 16)
+        alternate.commit(2, batch_id="alternate-batch-2", evidence_id_hex="bb" * 16)
+        fixture.ledger_path.write_bytes(alternate.path.read_bytes())
+        expected = "ledger_anchor_mismatch"
+    else:
+        forged = copy.deepcopy(load_checkpoint(fixture.anchor_path))
+        signature = forged["signature"]
+        forged["signature"] = ("0" if signature[0] != "0" else "1") + signature[1:]
+        write_checkpoint(fixture.anchor_path, forged)
+        expected = "checkpoint_signature_invalid"
+    return _expect_anchor_fault_and_recover(ctx, fixture, expected)
+
+
 # ------------------------------------------------------------ consumer boundary
 
 
@@ -826,6 +991,8 @@ SCENARIOS: tuple[ScenarioSpec, ...] = (
     ScenarioSpec("E12_revoked_retired_key_denied", ("E12",), "Rotate, revoke the retired key, then submit its in-flight bundle", "Denied as key_revoked; new active key remains accepted; no state consumed", _revoked_retired_key_denied),
     ScenarioSpec("E12_consumer_rejects_revoked_key", ("E12",), "Accept a release, revoke the signing key in the shared registry, then submit to the consumer", "Consumer returns REJECTED with key_revoked", _consumer_rejects_revoked_key),
     ScenarioSpec("E11_tampered_audit_faults_gate", ("E11", "E12"), "Edit a recorded audit event, boot a fresh gate over the tampered chain, and attempt recovery before repairing the file", "Self-check faults with audit_integrity_failure; recovery refused while tampered; after repair recovery succeeds and a fresh bundle is accepted", _tampered_audit_faults_gate),
+    ScenarioSpec("E11_audit_checkpoint_blocks_audit_tail_tampering", ("E11", "E12"), "Truncate the audit chain below a signed checkpoint, roll back its last record, or rewrite it to the anchored length with a different head, then boot a fresh anchored gate", "Self-check faults with audit_anchor_failure (rollback or anchor mismatch); recovery refused until the original chain is restored; a fresh higher-counter bundle is then accepted", _audit_checkpoint_blocks_audit_tail_tampering),
+    ScenarioSpec("E11_audit_checkpoint_blocks_ledger_rollback_and_forgery", ("E11", "E12"), "Roll the freshness ledger back below the anchored counter, substitute a valid ledger at the anchored counter, or forge the checkpoint signature, then boot a fresh anchored gate", "Self-check faults with audit_anchor_failure; recovery refused until the original ledger and checkpoint are restored; a fresh higher-counter bundle is then accepted", _audit_checkpoint_blocks_ledger_rollback_and_forgery),
     ScenarioSpec("E8_consumer_rejects_tampered_release", ("E8", "E12"), "Submit an ApprovedRelease with a modified payload to the consumer", "Consumer returns REJECTED with payload_digest_mismatch", _consumer_tampered_release),
     ScenarioSpec("E9_consumer_rejects_wrong_job", ("E9",), "Submit a valid release to the consumer for another job", "Consumer returns REJECTED with job_id_mismatch", _consumer_wrong_job),
     ScenarioSpec("E12_consumer_rejects_non_release_objects", ("E12",), "Submit None/dict/bytes/str to the consumer", "Consumer returns REJECTED with invalid_release_object", _consumer_non_release_object),

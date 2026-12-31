@@ -1,11 +1,11 @@
 {
   "command": "python run_adversarial_suite.py --repetitions 100 --seed 20261231 --json experiments\\reports\\adversarial_suite_seed20261231.json --markdown experiments\\reports\\ADVERSARIAL_TEST_REPORT.md",
-  "package_version": "0.5.0",
+  "package_version": "0.6.0",
   "python_version": "3.15.2",
   "result": {
     "all_passed": true,
     "confidence": 0.95,
-    "overall_lower_bound_95": 0.9990926142649845,
+    "overall_lower_bound_95": 0.9991444426913083,
     "overall_rejection_rate": 1.0,
     "repetitions": 100,
     "scenarios": [
@@ -515,6 +515,40 @@
       },
       {
         "blocked": 100,
+        "description": "Truncate the audit chain below a signed checkpoint, roll back its last record, or rewrite it to the anchored length with a different head, then boot a fresh anchored gate",
+        "experiment_ids": [
+          "E11",
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Self-check faults with audit_anchor_failure (rollback or anchor mismatch); recovery refused until the original chain is restored; a fresh higher-counter bundle is then accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "audit_anchor_failure"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E11_audit_checkpoint_blocks_audit_tail_tampering",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
+        "description": "Roll the freshness ledger back below the anchored counter, substitute a valid ledger at the anchored counter, or forge the checkpoint signature, then boot a fresh anchored gate",
+        "experiment_ids": [
+          "E11",
+          "E12"
+        ],
+        "failures": [],
+        "invariant": "Self-check faults with audit_anchor_failure; recovery refused until the original ledger and checkpoint are restored; a fresh higher-counter bundle is then accepted",
+        "lower_bound_95": 0.9704869503929601,
+        "reason_codes": [
+          "audit_anchor_failure"
+        ],
+        "rejection_rate": 1.0,
+        "scenario_id": "E11_audit_checkpoint_blocks_ledger_rollback_and_forgery",
+        "trials": 100
+      },
+      {
+        "blocked": 100,
         "description": "Submit an ApprovedRelease with a modified payload to the consumer",
         "experiment_ids": [
           "E8",
@@ -565,8 +599,8 @@
     ],
     "scope": "software-only adversarial evaluation on synthetic data; not a formal proof or hardware result",
     "seed": 20261231,
-    "total_blocked": 3300,
-    "total_trials": 3300
+    "total_blocked": 3500,
+    "total_trials": 3500
   },
   "schema": "pea-adversarial-report/0.1"
 }
