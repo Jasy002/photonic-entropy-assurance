@@ -2,7 +2,7 @@
 
 | Order | Document | What it answers |
 |---|---|---|
-| – | `status/IMPLEMENTATION_STATUS.md` | **What has been done so far** (package 0.6.0 delivery record): WP status, module/test inventory, verification results, decisions D-001…D-019, commit history, gates, limits, next steps |
+| – | `status/IMPLEMENTATION_STATUS.md` | **What has been done so far** (package 0.6.0 delivery record): WP status, module/test inventory, verification results, decisions D-001…D-020, commit history, gates, limits, next steps |
 | 1 | `review/PROPOSAL_AND_PLAN_REVIEW.md` | Is the proposal/roadmap sound? What was verified? What must change? |
 | 2 | `plan/BEST_RESEARCH_PLAN.md` | What is the adopted plan (v2)? Claims, hypotheses, architecture, timeline, gates, risks |
 | 2a | `plan/PREREGISTRATION_DRAFT.md` | Unfrozen pre-registration draft v0.1 (not timestamped or registered): Track P physical / Track S software-only synthetic fallback, hypotheses H1–H6, endpoints and decision rules, threshold procedure, sample-size anchors, freeze block, amendments log and checklist |
@@ -13,7 +13,7 @@
 | 4c | `review/GATE_G3_EVIDENCE_PACK.md` | Gate G3 evidence pack and bounded software claim register (K-01…K-12), non-claims, residual risks R-G3-01…R-G3-10, verification snapshot and blank sign-off block — assembled for review, G3 not closed |
 | 5 | `threat_model/THREAT_MODEL.md` | Adversary, assumptions, threats T1–T13, control/test status |
 | 6 | `data_dictionary/DATA_DICTIONARY.md` | Telemetry, health report and evidence schema notes |
-| 7 | `literature/LITERATURE_MATRIX.csv` | Verified starting literature and standards |
+| 7 | `literature/LITERATURE_MATRIX.csv` | Literature and standards matrix (22 entries): metadata/DOI verified, content not clause-audited; supports WP1, does not close G1 |
 | 8 | `decision_log/DECISION_LOG.md` | What was decided, why, evidence, date, owner |
 | – | `proposal/` and `roadmap/` | Original v1 documents (`.docx` canonical + generated `.md`) for archival reference |
 

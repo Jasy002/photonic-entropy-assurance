@@ -28,7 +28,7 @@ Research repository of **Jasmine Sultana** ([Jasy002](https://github.com/Jasy002
 | `docs/review/GATE_G3_EVIDENCE_PACK.md` | **Gate G3 evidence pack and claim register** (package 0.6.0): evidence index, bounded software claims K-01…K-12 with mandatory limits, non-claims, residual risks R-G3-01…R-G3-10, verification snapshot and blank sign-off block — assembled for review, G3 **not closed** |
 | `docs/threat_model/THREAT_MODEL.md` | Draft threat model v0.3 (threats T1–T13, assumptions, controls, status) |
 | `docs/data_dictionary/DATA_DICTIONARY.md` | Telemetry, health report and evidence schema notes |
-| `docs/literature/LITERATURE_MATRIX.csv` | Verified starting literature/standards matrix |
+| `docs/literature/LITERATURE_MATRIX.csv` | Literature/standards matrix (22 entries, metadata- and DOI-verified; content not clause-audited; WP1 partial) |
 | `docs/decision_log/DECISION_LOG.md` | Decisions D-001… with rationale; append-only |
 | `experiments/protocols/` | Experiment matrix E0–E12 and statistical analysis plan (statistical annex to `docs/plan/PREREGISTRATION_DRAFT.md`) |
 | `experiments/reports/ADVERSARIAL_TEST_REPORT.md` | Generated software adversarial report (35 scenarios x 100 trials, synthetic data; not a proof or hardware result) |
