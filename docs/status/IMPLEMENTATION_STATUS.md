@@ -23,7 +23,7 @@
 | Adversarial evaluation | **35 scenarios x 100 repetitions** (seed `20261231`): **3,500 / 3,500 blocked**, overall one-sided 95% Clopper-Pearson lower bound **0.9991** (`0.9991444426913083`), per-scenario lower bound **0.9705** (`0.97048695039296`), all scenarios passed |
 | Demos | `run_demo.py` (legacy MVP) and `run_protocol_demo.py` (protocol v0.3 incl. health faults, key lifecycle, chained audit and signed checkpoint section [11]) both exit 0 |
 | Decision register | `D-001` ... `D-018` in `docs/decision_log/DECISION_LOG.md` |
-| Hosted CI | Workflow defined (`.github/workflows/ci.yml`, Python 3.11/3.12/3.13 + Qiskit job); GitHub Actions runs for pushed commits have been **queued** (external GitHub backlog), not failed. Local clean-venv runs mirroring the CI steps passed |
+| Hosted CI | Workflow defined (`.github/workflows/ci.yml`, Python 3.11/3.12/3.13 + Qiskit job); GitHub Actions runs for commits up to `5ff8e40` **completed with conclusion `success`** (the earlier external backlog cleared); runs for `0a54e6c` and this status commit were **queued** when checked at the time of this record. Local clean-venv runs mirroring the CI steps passed |
 | Research-plan gates | G1 open (external) · G2 open (external) · G3 software evidence assembled, review pending · G4–G6 not started |
 | Work-package status | WP0 partial · WP1 not started (external) · WP2 not started (external) · WP3 partial (software demonstration) · WP4 partial (software) · WP5 partial (software) · WP6 not started · WP7 not started (physical; software adversarial subset done) · WP8 not started |
 
@@ -35,7 +35,7 @@ Status vocabulary: **Software done** = listed deliverables exist and are tested 
 
 | WP | Plan deliverable | Status | Delivered so far | Still missing / evidence gap |
 |---|---|---|---|---|
-| **WP0** Repository & pre-registration | Repo, CI, decision log, pre-registration draft | **Partial** | Repository layout, README, licence, `CITATION.cff`, CI workflow, decision log D-001...D-018, 174 tests, 3,500-trial adversarial report | Hosted CI runs have not executed yet (queued); timestamped OSF/Zenodo pre-registration draft not written |
+| **WP0** Repository & pre-registration | Repo, CI, decision log, pre-registration draft | **Partial** | Repository layout, README, licence, `CITATION.cff`, CI workflow, decision log D-001...D-018, 174 tests, 3,500-trial adversarial report | Hosted CI runs up to 0.5.0 completed successfully; 0.6.0 runs queued at the time of this record; timestamped OSF/Zenodo pre-registration draft not written |
 | **WP1** Prior-art & access lock | Literature matrix (15–25 verified entries), novelty memo, written access/data/IP terms | **Not started (external)** | Starting literature matrix and `docs/plan/HOST_LAB_QUESTIONS.md` | Clause-level reads (NIST SP 800-90B + errata, ETSI TR 104 171, FONQP 2026, QEnclave/QTEE/HSM-QCC), patent search, novelty memo, host-lab answers and access terms |
 | **WP2** Source characterisation | Source model, baseline dataset manifest, calibration schema | **Not started (external)** | Data dictionary and data-governance placeholders; synthetic source generator only | Laboratory telemetry route, baseline sessions, source model. If unavailable: explicit synthetic-only fallback per plan |
 | **WP3** Health policy | Envelope + RCT/APT checks calibrated on development sessions; held-out validation | **Partial (software demonstration only)** | `telemetry.py`, `envelope.py`, `health_policy.py`, `faults.py`, `stats.py`; health policy v0.3; 42 tests (`test_health_policy` 33, `test_stats` 9); E0/E2–E6 synthetic/simulated fault variants | Envelope limits and RCT/APT parameters are demonstration values; no calibration on FONQP telemetry, no entropy assessment, no held-out evaluation, no reordering/timing anomaly coverage |
@@ -111,7 +111,7 @@ All checks below were run from `C:\TEE\photonic-entropy-assurance` on 31 Decembe
 | 8 | Byte-code compilation | `python -m compileall -q src run_demo.py run_protocol_demo.py run_adversarial_suite.py run_audit_checkpoint.py` | exit 0 |
 | 9 | Whitespace / conflict check | `git diff --check` | clean |
 | 10 | Remote state | GitHub API `commits/main`, raw files with `?ref=<sha>` | commit `0a54e6c` on `main`; raw README/status showed package `0.6.0`, `35 scenarios`; working tree clean and synced |
-| 11 | Hosted CI | GitHub API `actions/runs` | Runs for prior commits (`12f894c`, `964cfe7`, `81c91e2`, `49f5999`, `cd4422a`, `5ff8e40`) and `0a54e6c` **queued** (external GitHub backlog) unless noted; no failing conclusion recorded. Steps 1–6 reproduce the workflow steps locally |
+| 11 | Hosted CI | GitHub API `actions/runs` | Runs for `12f894c`, `964cfe7`, `81c91e2`, `49f5999`, `cd4422a`, `5ff8e40` **completed, conclusion `success`**; runs for `0a54e6c` and this status commit **queued** when checked (external GitHub backlog); no failing conclusion recorded. Steps 1–6 reproduce the workflow steps locally |
 
 Documentation consistency checks performed during the increment: stale counts (`33 scenarios`, `3,300`, `148 tests`, `0.999092...`, `330 / 330`) and stale package labels (`0.5.0`) were searched and updated in current-facing documents (historical DECISION_LOG entries D-016/D-017/D-018 and the v0.2 protocol spec are intentionally retained as history; `package 0.5.0` mentions that describe when a feature was introduced are intentional); historical test counts for 0.4.0/0.5.0 are retained as history.
 
@@ -213,14 +213,14 @@ Earlier commit `12f894c` also includes the plan v2 implementation-status note. H
 - **No guaranteed sudden-power-loss durability or cross-file atomicity.** Temporary files are fsync'd before `os.replace` but the parent directory is not fsync'd, and ledger/keyring/audit/checkpoint are separate files with no atomic multi-file transaction.
 - **Consumer is stateless.** Replay resistance applies to gate-mediated delivery, not to direct re-submission of a captured `ApprovedRelease` object.
 - **No novelty claim.** Novelty remains conditional on G1 prior-art, patent and host-lab overlap clearance; public visibility (D-013) is not a novelty or IP clearance.
-- **Hosted CI badge.** The workflow is defined and mirrored locally, but GitHub Actions runs had not completed at the time of this record.
+- **Hosted CI for 0.6.0.** The workflow is defined and mirrored locally, and GitHub Actions runs up to `5ff8e40` completed with conclusion `success`, but the runs for `0a54e6c` and this record were still queued when checked, so the 0.6.0 code is not yet confirmed on hosted CI.
 
 ---
 
 ## 11. Open items and next steps (in recommended order)
 
 1. **Record and review Gate G3 software package** (protocol v0.3 spec, threat model T1–T13, 35-scenario report, restart semantics, checkpoint limits): decide whether residual risks are acceptable for a software-only milestone or require changes before G4. A claim/evidence register for the G3 pack is a sensible next documentation step.
-2. **Hosted CI confirmation** once GitHub Actions clears the queue; no code change expected if local clean-venv parity holds (174 tests, 4 skipped without Qiskit on Windows; demos; 10-rep adversarial smoke 350/350).
+2. **Hosted CI confirmation for the 0.6.0 commits** once GitHub Actions clears the queue (earlier runs completed successfully); no code change expected if local clean-venv parity holds (174 tests, 4 skipped without Qiskit on Windows; demos; 10-rep adversarial smoke 350/350).
 3. **WP1 external inputs (priority blocker):** clause-level reads of FONQP 2026, NIST SP 800-90B + errata, ETSI TR 104 171, QEnclave/QTEE/HSM-QCC; expand `LITERATURE_MATRIX.csv` to 15–25 verified entries; patent search; send/log `HOST_LAB_QUESTIONS.md`; write novelty memo and access/data/IP terms; record decisions (D-019+) as answers arrive.
 4. **WP2/WP3 decision:** if host-lab access and telemetry are confirmed, collect baseline sessions and calibrate envelope/RCT/APT thresholds on development sessions (bump `health_policy_id`/`policy_id` on any policy change), then freeze held-out protocol. If not confirmed by the Month-2 gate, record the explicit synthetic-only scope decision and label C1 as framework only.
 5. **Pre-registration draft** (OSF/Zenodo) from `STATISTICAL_ANALYSIS_PLAN.md` and the frozen experiment matrix before held-out data.
