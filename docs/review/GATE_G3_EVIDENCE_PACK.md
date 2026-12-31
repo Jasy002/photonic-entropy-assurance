@@ -41,7 +41,7 @@ Review outcome requested (section 8): accept / accept with conditions / not acce
 | Test suite | `tests/` (11 files, 174 tests; see section 6) | Unit/integration evidence for each claim |
 | Operator CLI and demo | `run_audit_checkpoint.py`, `run_protocol_demo.py` | End-to-end demonstration incl. anchor rollback and recovery (section [11]) |
 | Verification record | `docs/status/IMPLEMENTATION_STATUS.md` §5 | Commands, results, CI run identifiers and known exceptions |
-| Decision record | `docs/decision_log/DECISION_LOG.md` D-001…D-021 | Why each scope/design decision was taken (D-019 pre-registration/G3 pack; D-020 WP1 literature matrix expansion and D-021 WP1 clause-level notes/novelty memo draft, not G3 evidence) |
+| Decision record | `docs/decision_log/DECISION_LOG.md` D-001…D-022 | Why each scope/design decision was taken (D-019 pre-registration/G3 pack; D-020 WP1 literature matrix expansion, D-021 WP1 clause-level notes/novelty memo draft and D-022 WP1 related-work reads/novelty memo v0.2, not G3 evidence) |
 | Pre-registration draft | `docs/plan/PREREGISTRATION_DRAFT.md` | Unfrozen registration draft for future held-out evaluation (not evidence for G3) |
 
 Frozen reference vector: `tests/vectors/evidence_v0_3_vector.json` (unchanged since package 0.3.0; reproduced
